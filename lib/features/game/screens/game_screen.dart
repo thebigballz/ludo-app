@@ -84,11 +84,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     final phase = ref.read(gameStateStreamProvider(widget.roomId)).value?.phase;
     if (phase == 'finished' || phase == 'waiting') {
       if (mounted) {
-        if (context.canPop()) {
-          context.pop();
-        } else {
-          context.go('/lobby');
-        }
+        context.go('/lobby');
       }
       return;
     }
@@ -119,11 +115,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     );
 
     if ((confirmed ?? false) && mounted) {
-      if (context.canPop()) {
-        context.pop();
-      } else {
-        context.go('/lobby');
-      }
+      context.go('/lobby');
     }
   }
 

@@ -1,8 +1,11 @@
-import 'package:flame/game.dart';
 import 'package:flame/components.dart';
+import 'package:flame/game.dart';
+import 'package:flutter/material.dart';
 import 'board_component.dart';
 import 'pawn_component.dart';
+import 'particle_effects.dart';
 import 'ludo_logic.dart';
+import '../../../core/services/audio_service.dart';
 
 class LudoGame extends FlameGame {
   final String roomId;
@@ -71,10 +74,45 @@ class LudoGame extends FlameGame {
         (p) => p.id == component.pawn.id,
         orElse: () => component.pawn,
       );
+
+      final prevPos = component.pawn.position;
+      final newPos = updated.position;
+
+      // Check for capture event (active -> home)
+      if (prevPos >= 0 && newPos == -1) {
+        triggerCaptureExplosion(component.position, component.pawn.color);
+      }
+
+      // Check for home finish event
+      if (prevPos != LudoLogic.finishedPosition && newPos == LudoLogic.finishedPosition) {
+        triggerHomeFireworks();
+      }
+
       component.pawn.position = updated.position;
       component.pawn.state    = updated.state;
       component.refreshPosition();
     }
+  }
+
+  void triggerCaptureExplosion(Vector2 boardPosition, PlayerColor color) {
+    Color pColor;
+    switch (color) {
+      case PlayerColor.red:    pColor = const Color(0xFFE53935);
+      case PlayerColor.green:  pColor = const Color(0xFF43A047);
+      case PlayerColor.yellow: pColor = const Color(0xFFFDD835);
+      case PlayerColor.blue:   pColor = const Color(0xFF1E88E5);
+    }
+    add(CaptureExplosionComponent(
+      position: boardPosition,
+      particleColor: pColor,
+    ));
+    LudoAudio.pawnCapture();
+  }
+
+  void triggerHomeFireworks() {
+    final center = Vector2.all(size.x / 2);
+    add(HomeVictoryFireworksComponent(centerPosition: center));
+    LudoAudio.winFanfare();
   }
 
   void setValidMoves(List<Pawn> validPawns) {
