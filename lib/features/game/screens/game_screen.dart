@@ -319,12 +319,13 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                       ),
 
                       _BottomControls(
-                        isMyTurn:  isMyTurn,
-                        phase:     phase,
-                        lastRoll:  diceRoll,
-                        isRolling: gameActions.isRolling,
-                        isMoving:  gameActions.isMoving,
-                        isSkipping: gameActions.isSkipping,
+                        playerCount: players.length,
+                        isMyTurn:    isMyTurn,
+                        phase:       phase,
+                        lastRoll:    diceRoll,
+                        isRolling:   gameActions.isRolling,
+                        isMoving:    gameActions.isMoving,
+                        isSkipping:  gameActions.isSkipping,
                         hasValidMoves: phase == 'moving' &&
                             isMyTurn &&
                             diceRoll != null &&
@@ -593,6 +594,7 @@ class _PlayerIndicators extends StatelessWidget {
 }
 
 class _BottomControls extends StatelessWidget {
+  final int playerCount;
   final bool isMyTurn;
   final String phase;
   final int? lastRoll;
@@ -603,6 +605,7 @@ class _BottomControls extends StatelessWidget {
   final VoidCallback onRoll;
 
   const _BottomControls({
+    required this.playerCount,
     required this.isMyTurn,
     required this.phase,
     required this.lastRoll,
@@ -614,7 +617,7 @@ class _BottomControls extends StatelessWidget {
   });
 
   bool get _canRoll =>
-      isMyTurn && phase == 'rolling' && !isRolling && !isSkipping;
+      playerCount >= 2 && isMyTurn && phase == 'rolling' && !isRolling && !isSkipping;
 
   @override
   Widget build(BuildContext context) {
@@ -680,7 +683,7 @@ class _BottomControls extends StatelessWidget {
   }
 
   String _statusText() {
-    if (phase == 'waiting')  return 'Waiting for players...';
+    if (playerCount < 2 || phase == 'waiting') return 'Waiting for players...';
     if (phase == 'finished') return 'Game over!';
     if (!isMyTurn)           return 'Waiting for opponent...';
     if (isSkipping)          return 'No valid moves — passing turn...';
