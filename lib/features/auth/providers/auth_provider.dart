@@ -72,6 +72,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
       final token = await SecureStorage.getToken();
       if (token != null) {
         await FirebaseAuthService.signInWithCustomToken(token);
+        print(
+          'FIREBASE UID: ${FirebaseAuthService.currentUser?.uid}',
+        );
       }
 
       state = state.copyWith(user: user, isLoading: false);

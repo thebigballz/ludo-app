@@ -17,7 +17,7 @@ class GameRepository {
       final data = event.snapshot.value;
       if (data == null || data is! Map) return null;
       try {
-        return GameRoomModel.fromJson(data as Map<dynamic, dynamic>);
+        return GameRoomModel.fromJson(data);
       } catch (e) {
         return null;
       }
@@ -30,7 +30,7 @@ class GameRepository {
       final data = event.snapshot.value;
       if (data == null || data is! Map) return null;
       try {
-        return GameRoomState.fromJson(data as Map<dynamic, dynamic>);
+        return GameRoomState.fromJson(data);
       } catch (e) {
         return null;
       }
@@ -44,9 +44,9 @@ class GameRepository {
       if (raw == null || raw is! Map) return {};
       final result = <String, PawnPositions>{};
       try {
-        (raw as Map<dynamic, dynamic>).forEach((key, value) {
+        (raw).forEach((key, value) {
           result[key.toString()] = PawnPositions.fromJson(
-            value is Map ? value as Map<dynamic, dynamic> : null,
+            value is Map ? value : null,
           );
         });
       } catch (_) {}

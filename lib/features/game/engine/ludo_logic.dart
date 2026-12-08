@@ -48,18 +48,16 @@ class LudoLogic {
   //
   // The _buildOuterPath() in BoardComponent walks the 15x15
   // grid clockwise. Index 0 is the cell immediately to the
-  // RIGHT of red's home area (row 8, col 1) — the classic
+  // RIGHT of red's home area (row 6, col 1) — the classic
   // "red safe square / entry square".
   //
   // Each colour enters the shared track at a different offset:
-  //   red    → 0   (row 8,  col 1  — left side,  going down)
-  //   green  → 13  (row 14, col 8  — bottom,      going right)
-  //   yellow → 26  (row 6,  col 13 — right side,  going up)
-  //   blue   → 39  (row 0,  col 6  — top,         going left)
+  //   red    → 0   (row 6,  col 1  — left side,   going right)
+  //   green  → 13  (row 0,  col 8  — top,         going down)
+  //   yellow → 26  (row 6,  col 13 — right side,  going left)
+  //   blue   → 39  (row 13, col 6  — bottom,      going up)
   //
-  // FIX: the original offsets were wrong (0/13/26/39 mapped to
-  // incorrect board positions). The values below match the path
-  // array in board_component.dart exactly.
+  // The values below match the path array in board_component.dart exactly.
   // -------------------------------------------------------
   static const Map<PlayerColor, int> entryTile = {
     PlayerColor.red:    0,
@@ -73,9 +71,12 @@ class LudoLogic {
   // Ludo board markings.
   static const Set<int> safeTiles = {0, 8, 13, 21, 26, 34, 39, 47};
 
-  // Home column: 6 steps (logical positions 52–57).
-  // 52 = first home-column tile, 57 = finished.
-  static const int homeColumnStart  = 52;
+  // Home column: 6 steps (logical positions 51–56).
+  // The shared track is 51 squares (0–50): each colour reaches its
+  // home-column mouth ([7,0] red, [0,7] green, [7,14] yellow, [14,7]
+  // blue) at logical 50, so 51 is the first home-column tile and 57
+  // is finished.
+  static const int homeColumnStart  = 51;
   static const int finishedPosition = 57;
 
   // -------------------------------------------------------

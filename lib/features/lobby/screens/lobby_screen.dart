@@ -64,7 +64,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     if (!mounted) return;
 
     if (game_ != null) {
-      context.go('/game/${game_.firebaseRoomId}');
+      context.push('/game/${game_.firebaseRoomId}');
     } else {
       final error = ref.read(lobbyProvider).error;
       AppSnackbar.error(context, error ?? AppStrings.error);
@@ -115,9 +115,36 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
   }
 
   Future<void> _logout() async {
-    await ref.read(authProvider.notifier).logout();
-    if (!mounted) return;
-    context.go('/login');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.card,
+        title: const Text('Logout', style: AppTextStyles.heading3),
+        content: const Text(
+          'Are you sure you want to log out of your account?',
+          style: AppTextStyles.bodySecondary,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+            ),
+            child: const Text('Logout'),
+          ),
+        ],
+      ),
+    );
+
+    if ((confirmed ?? false) && mounted) {
+      await ref.read(authProvider.notifier).logout();
+      if (!mounted) return;
+      context.go('/login');
+    }
   }
 
   @override
@@ -286,7 +313,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
                     isJoining:     lobbyState.isJoining,
                     currentUserId: userId,
                     onJoin:        () => _joinTable(game),
-                    onRejoin:      () => context.go('/game/${game.firebaseRoomId}'),
+                    onRejoin:      () => context.push('/game/${game.firebaseRoomId}'),
                     onLeave:       () => _leaveTable(game),
                   );
                 },

@@ -51,33 +51,32 @@ class BoardComponent extends PositionComponent with HasGameRef<LudoGame> {
   }
 
   // -------------------------------------------------------
-  // Shared outer path (52 tiles, clockwise)
+  // Shared outer path (52 tiles, clockwise; per-color relative 0–50)
   //
-  // FIX (issue 2): the original path started at [6,1] (mid-left),
-  // making index 0 the wrong square for every colour's entry point.
+  // Index 0 = [6,1]  → Red   entry (left arm, top row, adjacent to red TL)
+  // Index 13 = [1,8] → Green entry (top arm, right col, adjacent to green TR)
+  // Index 26 = [8,13]→ Yellow entry (right arm, bottom row, adjacent to yellow BR)
+  // Index 39 = [13,6]→ Blue  entry (bottom arm, left col, adjacent to blue BL)
   //
-  // Standard Ludo layout on a 15×15 grid:
-  //   • Red   enters at row 8, col 1  (left side, going down)  → index 0
-  //   • Green enters at row 14, col 8 (bottom edge, going right)→ index 13
-  //   • Yellow enters at row 6, col 13 (right side, going up)  → index 26
-  //   • Blue  enters at row 0, col 6  (top edge, going left)   → index 39
-  //
-  // The path is walked clockwise from red's entry square.
+  // FIX: the loop previously closed from [7,0] straight back to [6,1],
+  // leaving only 51 tiles. [6,0] is the 52nd tile and the track is now
+  // geometrically continuous; without it, sharedTilePositions[51] was
+  // null and any pawn mapping to index 51 crashed (the logic uses % 52).
   // -------------------------------------------------------
   List<List<int>> _buildOuterPath() {
   return const [
     // --- Red Entry & Left Arm Top going RIGHT (row 6, cols 1→6) ---
-    [6,1],  // Index 0  ← TRUE Red Entry
+    [6,1],  // Index 0  ← Red Entry
     [6,2], [6,3], [6,4], [6,5],
 
     // --- Green Arm Left going UP (cols 6, rows 5→0) ---
     [5,6], [4,6], [3,6], [2,6], [1,6], [0,6],
-    
+
     // --- Top Edge Cross (row 0, col 7) ---
     [0,7],
 
     // --- Green Arm Right going DOWN (col 8, rows 0→5) ---
-    [0,8], // Index 13 ← TRUE Green Entry
+    [0,8], // Index 13 ← Green Entry
     [1,8], [2,8], [3,8], [4,8], [5,8],
 
     // --- Yellow Arm Top going RIGHT (row 6, cols 9→14) ---
@@ -87,7 +86,7 @@ class BoardComponent extends PositionComponent with HasGameRef<LudoGame> {
     [7,14],
 
     // --- Yellow Arm Bottom going LEFT (row 8, cols 14→9) ---
-    [8,14], // Index 26 ← TRUE Yellow Entry
+    [8,14], // Index 26 ← Yellow Entry
     [8,13], [8,12], [8,11], [8,10], [8,9],
 
     // --- Blue Arm Right going DOWN (col 8, rows 9→14) ---
@@ -97,7 +96,7 @@ class BoardComponent extends PositionComponent with HasGameRef<LudoGame> {
     [14,7],
 
     // --- Blue Arm Left going UP (col 6, rows 14→9) ---
-    [14,6], // Index 39 ← TRUE Blue Entry
+    [14,6], // Index 39 ← Blue Entry
     [13,6], [12,6], [11,6], [10,6], [9,6],
 
     // --- Red Arm Bottom going LEFT (row 8, cols 5→0) ---
@@ -105,12 +104,15 @@ class BoardComponent extends PositionComponent with HasGameRef<LudoGame> {
 
     // --- Left Edge Cross (row 7, col 0) ---
     [7,0],
+
+    // --- Close the loop (row 6, col 0) → wraps back to index 0 ---
+    [6,0], // Index 51
   ];
 }
 
   // -------------------------------------------------------
   // Home columns (the coloured straight to the centre)
-  // Each colour has 6 steps (logical positions 52–57).
+  // Each colour has 6 steps (logical positions 51–56).
   // Step 0 is the first tile entering from the shared track;
   // step 5 leads into the centre finish triangle.
   // -------------------------------------------------------
@@ -138,33 +140,36 @@ class BoardComponent extends PositionComponent with HasGameRef<LudoGame> {
 
   // -------------------------------------------------------
   // Home areas (the coloured quadrants where pawns start)
-  // 4 pawns arranged in a 2×2 grid inside each quadrant.
-  // FIX (issue 1): use _tileCentre() so pawns sit in cell centres.
+  // 4 pawns arranged in a 2×2 grid, each centred in its own
+  // quarter of the white square plate (±0.9t from centre).
   // -------------------------------------------------------
+
+  /// Pixel position at (row, col) measured in TILES from the board
+  /// origin (not snapped to the tile grid).
+  Vector2 _pixel(double row, double col) =>
+      Vector2(col * tileSize, row * tileSize);
+
   void _buildHomeAreas() {
-    // Red: top-left quadrant (rows 0–5, cols 0–5)
-    homePawnPositions[PlayerColor.red] = [
-      _tileCentre(2, 2), _tileCentre(2, 4),
-      _tileCentre(4, 2), _tileCentre(4, 4),
-    ];
+    // White plate is 3.6t wide, centred at (qRow+3, qCol+3) of its quadrant;
+    // each slot sits at ±0.9t (a quarter-plate) from that centre.
+    const double d = 0.9;
 
-    // Green: top-right quadrant (rows 0–5, cols 9–14)
-    homePawnPositions[PlayerColor.green] = [
-      _tileCentre(2, 10), _tileCentre(2, 12),
-      _tileCentre(4, 10), _tileCentre(4, 12),
-    ];
+    final centers = <PlayerColor, (int, int)>{
+      PlayerColor.red:    (0, 0),
+      PlayerColor.green:  (0, 9),
+      PlayerColor.yellow: (9, 9),
+      PlayerColor.blue:   (9, 0),
+    };
 
-    // Yellow: bottom-right quadrant (rows 9–14, cols 9–14)
-    homePawnPositions[PlayerColor.yellow] = [
-      _tileCentre(10, 10), _tileCentre(10, 12),
-      _tileCentre(12, 10), _tileCentre(12, 12),
-    ];
-
-    // Blue: bottom-left quadrant (rows 9–14, cols 0–5)
-    homePawnPositions[PlayerColor.blue] = [
-      _tileCentre(10, 2), _tileCentre(10, 4),
-      _tileCentre(12, 2), _tileCentre(12, 4),
-    ];
+    for (final entry in centers.entries) {
+      final (qRow, qCol) = entry.value;
+      final cRow = (qRow + 3).toDouble();
+      final cCol = (qCol + 3).toDouble();
+      homePawnPositions[entry.key] = [
+        _pixel(cRow - d, cCol - d), _pixel(cRow - d, cCol + d),
+        _pixel(cRow + d, cCol - d), _pixel(cRow + d, cCol + d),
+      ];
+    }
   }
 
   // -------------------------------------------------------
@@ -180,26 +185,30 @@ class BoardComponent extends PositionComponent with HasGameRef<LudoGame> {
       return homePawnPositions[color]![pawnIndex];
     }
 
-    // In home column (steps 0–5 mapped to logical 52–56)
+    // In home column (steps 0–5 mapped to logical 51–56)
     if (logicalPos >= LudoLogic.homeColumnStart &&
         logicalPos < LudoLogic.finishedPosition) {
       final step = logicalPos - LudoLogic.homeColumnStart;
       return homeColumnPositions[color]![step]!;
     }
 
-    // Finished — centre of the board
     // Finished — placed inside their respective center triangle quadrant
-if (logicalPos == LudoLogic.finishedPosition) {
-  final centerOffset = boardSize / 2;
-  final variance = tileSize * 0.7; // Push visually inside the triangle bounds
-  
-  switch (color) {
-    case PlayerColor.red:    return Vector2(centerOffset - variance, centerOffset);
-    case PlayerColor.green:  return Vector2(centerOffset, centerOffset - variance);
-    case PlayerColor.yellow: return Vector2(centerOffset + variance, centerOffset);
-    case PlayerColor.blue:   return Vector2(centerOffset, centerOffset + variance);
-  }
-}
+    if (logicalPos == LudoLogic.finishedPosition) {
+      final centerOffset = boardSize / 2;
+      final variance = tileSize * 0.9; // Place pawns toward the outer edge of the triangle
+      final indexOffset = pawnIndex * tileSize * 0.45; // Stack 4 pawns in a small line
+
+      switch (color) {
+        case PlayerColor.red:
+          return Vector2(centerOffset - variance, centerOffset + indexOffset);
+        case PlayerColor.green:
+          return Vector2(centerOffset - indexOffset, centerOffset - variance);
+        case PlayerColor.yellow:
+          return Vector2(centerOffset + variance, centerOffset - indexOffset);
+        case PlayerColor.blue:
+          return Vector2(centerOffset + indexOffset, centerOffset + variance);
+      }
+    }
 
     // On the shared track
     final sharedIdx = LudoLogic.sharedTile(color, logicalPos);
@@ -211,8 +220,30 @@ if (logicalPos == LudoLogic.finishedPosition) {
   }
 
   // -------------------------------------------------------
-  // Rendering
+  // Rendering — classic 4-quadrant Ludo look
+  // (paint only; no position math below this line)
   // -------------------------------------------------------
+
+  static const Map<PlayerColor, Color> _palette = {
+    PlayerColor.red:    Color(0xFFE53935),
+    PlayerColor.green:  Color(0xFF43A047),
+    PlayerColor.yellow: Color(0xFFFDD835),
+    PlayerColor.blue:   Color(0xFF1E88E5),
+  };
+
+  static const Map<PlayerColor, int> _quadrantRow = {
+    PlayerColor.red:    0,
+    PlayerColor.green:   0,
+    PlayerColor.yellow: 9,
+    PlayerColor.blue:   9,
+  };
+
+  static const Map<PlayerColor, int> _quadrantCol = {
+    PlayerColor.red:    0,
+    PlayerColor.green:   9,
+    PlayerColor.yellow: 9,
+    PlayerColor.blue:   0,
+  };
 
   @override
   void render(Canvas canvas) {
@@ -221,82 +252,148 @@ if (logicalPos == LudoLogic.finishedPosition) {
   }
 
   void _drawBoard(Canvas canvas) {
-    final paint = Paint();
+    final t = tileSize;
 
     // White background
-    paint.color = Colors.white;
-    canvas.drawRect(Rect.fromLTWH(0, 0, boardSize, boardSize), paint);
+    canvas.drawRect(
+        Rect.fromLTWH(0, 0, boardSize, boardSize), Paint()..color = Colors.white);
 
-    // Coloured home quadrants (6×6 each)
-    _drawQuadrant(canvas, 0,  0,  const Color(0xFFFFCDD2)); // Red   TL
-    _drawQuadrant(canvas, 0,  9,  const Color(0xFFC8E6C9)); // Green TR
-    _drawQuadrant(canvas, 9,  9,  const Color(0xFFFFF9C4)); // Yellow BR
-    _drawQuadrant(canvas, 9,  0,  const Color(0xFFBBDEFB)); // Blue  BL
+    // Solid colour quadrants (6×6 each): red TL, green TR, yellow BR, blue BL
+    for (final color in PlayerColor.values) {
+      _drawQuadrant(canvas, _quadrantRow[color]!, _quadrantCol[color]!,
+          _palette[color]!);
+    }
 
-    // Inner home circles
-    _drawHomeCircle(canvas, 0, 0,  const Color(0xFFE53935)); // Red
-    _drawHomeCircle(canvas, 0, 9,  const Color(0xFF43A047)); // Green
-    _drawHomeCircle(canvas, 9, 9,  const Color(0xFFFDD835)); // Yellow
-    _drawHomeCircle(canvas, 9, 0,  const Color(0xFF1E88E5)); // Blue
+    // White cross (the track area)
+    canvas.drawRect(Rect.fromLTWH(0, 6 * t, boardSize, 3 * t),
+        Paint()..color = Colors.white);
+    canvas.drawRect(Rect.fromLTWH(6 * t, 0, 3 * t, boardSize),
+        Paint()..color = Colors.white);
+
+    // Shared-track tiles: white squares with a thin grey outline
+    const gridStroke = Color(0xFF9E9E9E);
+    for (final pos in sharedTilePositions.values) {
+      _drawTile(canvas, pos, Colors.white, gridStroke);
+    }
+
+    // Coloured runs: only the entry/start square + the 6 home-column tiles.
+    for (final color in PlayerColor.values) {
+      final entry = LudoLogic.entryTile[color]!;
+      _drawTile(canvas, sharedTilePositions[entry]!, _palette[color]!, gridStroke);
+      for (final pos in homeColumnPositions[color]!.values) {
+        _drawTile(canvas, pos, _palette[color]!, gridStroke);
+      }
+    }
 
     // Centre finish triangles
     _drawCenterTriangles(canvas);
 
-    // Grid lines
-    paint
-      ..color       = const Color(0xFFE0E0E0)
-      ..style       = PaintingStyle.stroke
-      ..strokeWidth = 0.5;
-    for (int i = 0; i <= gridSize; i++) {
-      canvas.drawLine(
-          Offset(i * tileSize, 0), Offset(i * tileSize, boardSize), paint);
-      canvas.drawLine(
-          Offset(0, i * tileSize), Offset(boardSize, i * tileSize), paint);
-    }
+    // Home bases: white plate with 4 outlined token slots
+    _drawHomeBases(canvas);
+
+    // Safe-square stars (entry squares get an arrow instead)
+    _drawSafeTileStars(canvas);
+
+    // Entry arrows
+    _drawEntryArrows(canvas);
 
     // Board border
-    paint
-      ..color       = const Color(0xFF9E9E9E)
+    final border = Paint()
+      ..color       = const Color(0xFF616161)
       ..style       = PaintingStyle.stroke
       ..strokeWidth = 2;
-    canvas.drawRect(Rect.fromLTWH(0, 0, boardSize, boardSize), paint);
-
-    // Coloured home columns
-    _drawHomeColumns(canvas);
-
-    // Safe-tile stars
-    _drawSafeTileStars(canvas);
+    canvas.drawRect(Rect.fromLTWH(0, 0, boardSize, boardSize), border);
   }
 
-  void _drawQuadrant(Canvas canvas, int row, int col, Color color) {
-    final paint = Paint()..color = color;
+  /// Draws one full grid cell centred on [center].
+  void _drawTile(Canvas canvas, Vector2 center, Color fill, Color stroke) {
+    final rect = Rect.fromCenter(
+      center: Offset(center.x, center.y),
+      width:  tileSize,
+      height: tileSize,
+    );
+    canvas.drawRect(rect, Paint()..color = fill);
     canvas.drawRect(
-      Rect.fromLTWH(col * tileSize, row * tileSize, tileSize * 6, tileSize * 6),
-      paint,
+      rect,
+      Paint()
+        ..color       = stroke
+        ..style       = PaintingStyle.stroke
+        ..strokeWidth = 1,
     );
   }
 
-  void _drawHomeCircle(Canvas canvas, int row, int col, Color color) {
-    final center = Offset((col + 3) * tileSize, (row + 3) * tileSize);
+  void _drawQuadrant(Canvas canvas, int row, int col, Color color) {
+    canvas.drawRect(
+      Rect.fromLTWH(col * tileSize, row * tileSize, tileSize * 6, tileSize * 6),
+      Paint()..color = color,
+    );
+  }
 
-    // Coloured circle
-    canvas.drawCircle(center, tileSize * 2,   Paint()..color = color);
-    // White inner
-    canvas.drawCircle(center, tileSize * 1.2, Paint()..color = Colors.white);
+  /// White square plate inside each quadrant with 4 outlined token slots,
+  /// sitting exactly on the existing homePawnPositions so pawns land in them.
+  void _drawHomeBases(Canvas canvas) {
+    for (final color in PlayerColor.values) {
+      final row   = _quadrantRow[color]!;
+      final col   = _quadrantCol[color]!;
+      final strong = _palette[color]!;
+      final plateCenter = Offset((col + 3) * tileSize, (row + 3) * tileSize);
+
+      // White square plate (classic Ludo base)
+      final plateRadius = tileSize * 1.8;
+      final plateRect = Rect.fromCenter(
+        center: plateCenter,
+        width:  plateRadius * 2,
+        height: plateRadius * 2,
+      );
+      canvas.drawRect(plateRect, Paint()..color = Colors.white);
+      canvas.drawRect(
+        plateRect,
+        Paint()
+          ..color       = strong
+          ..style       = PaintingStyle.stroke
+          ..strokeWidth = tileSize * 0.08,
+      );
+
+      // 4 token slots (centres = the home pawn slot positions)
+      for (final slot in homePawnPositions[color]!) {
+        final slotCenter = Offset(slot.x, slot.y);
+        canvas.drawCircle(
+            slotCenter, tileSize * 0.38, Paint()..color = Colors.white);
+        canvas.drawCircle(
+          slotCenter,
+          tileSize * 0.38,
+          Paint()
+            ..color       = strong
+            ..style       = PaintingStyle.stroke
+            ..strokeWidth = tileSize * 0.08,
+        );
+      }
+    }
   }
 
   void _drawCenterTriangles(Canvas canvas) {
     final cx = boardSize / 2;
     final cy = boardSize / 2;
-    final t  = tileSize * 3;
+    // The triangles fill exactly the central 3×3 block (6t..9t), so each
+    // outer corner coincides with the adjacent quadrant's corner — no
+    // overlap into the quadrants.
+    final t  = tileSize * 1.5;
 
+    // Triangle colours match the home column that feeds them:
+    // top ← green, right ← yellow, bottom ← blue, left ← red.
     final colors = [
-      const Color(0xFFE53935), // Red    (top)
-      const Color(0xFF43A047), // Green  (right)
-      const Color(0xFFFDD835), // Yellow (bottom)
-      const Color(0xFF1E88E5), // Blue   (left)
+      const Color(0xFF43A047), // Green  (top)
+      const Color(0xFFFDD835), // Yellow (right)
+      const Color(0xFF1E88E5), // Blue   (bottom)
+      const Color(0xFFE53935), // Red    (left)
     ];
 
+    // Each triangle shares the center point (cx,cy) and its two outer corners
+    // are the INNER corners of the adjacent quadrants:
+    // - Green (top)       : corners (cx-t, cy-t) and (cx+t, cy-t)  [quadrant TR & TL inner corners]
+    // - Yellow (right)    : corners (cx+t, cy-t) and (cx+t, cy+t)  [quadrant TR & BR inner corners]
+    // - Blue (bottom)     : corners (cx+t, cy+t) and (cx-t, cy+t)  [quadrant BR & BL inner corners]
+    // - Red (left)        : corners (cx-t, cy+t) and (cx-t, cy-t)  [quadrant BL & TL inner corners]
     final triangles = [
       [Offset(cx, cy), Offset(cx - t, cy - t), Offset(cx + t, cy - t)],
       [Offset(cx, cy), Offset(cx + t, cy - t), Offset(cx + t, cy + t)],
@@ -312,54 +409,75 @@ if (logicalPos == LudoLogic.finishedPosition) {
         ..close();
       canvas.drawPath(path, Paint()..color = colors[i]);
     }
-
-    // White centre circle
-    canvas.drawCircle(
-        Offset(cx, cy), tileSize * 0.8, Paint()..color = Colors.white);
   }
 
-  void _drawHomeColumns(Canvas canvas) {
-    final colors = {
-      PlayerColor.red:    const Color(0xFFE53935),
-      PlayerColor.green:  const Color(0xFF43A047),
-      PlayerColor.yellow: const Color(0xFFFDD835),
-      PlayerColor.blue:   const Color(0xFF1E88E5),
-    };
-
-    for (final entry in homeColumnPositions.entries) {
-      final paint = Paint()
-        ..color = colors[entry.key]!.withValues(alpha: 0.85)
-        ..style = PaintingStyle.fill;
-
-      for (final pos in entry.value.values) {
-        canvas.drawRect(
-          Rect.fromCenter(
-            center: Offset(pos.x, pos.y),
-            width:  tileSize * 0.9,
-            height: tileSize * 0.9,
-          ),
-          paint,
-        );
-      }
-    }
-  }
-
-  /// Draw a small star on each safe tile so players can see them.
+  /// Stars on the 4 non-entry safe tiles. Entry safe tiles (0/13/26/39)
+  /// get a direction arrow instead. Stars are neutral dark grey.
   void _drawSafeTileStars(Canvas canvas) {
-    const safeIndices = LudoLogic.safeTiles;
-    final paint = Paint()..color = const Color(0x55000000);
+    const starColor = Color(0xFF424242);
 
-    for (final idx in safeIndices) {
+    for (final idx in LudoLogic.safeTiles) {
+      if (LudoLogic.entryTile.containsValue(idx)) continue; // arrow instead
       final pos = sharedTilePositions[idx];
       if (pos == null) continue;
+
       final tp = TextPainter(
-        text: const TextSpan(text: '★', style: TextStyle(fontSize: 10)),
+        text: TextSpan(
+          text: '★',
+          style: TextStyle(fontSize: tileSize * 0.6, color: starColor),
+        ),
         textDirection: TextDirection.ltr,
       )..layout();
       tp.paint(
         canvas,
         Offset(pos.x - tp.width / 2, pos.y - tp.height / 2),
       );
+    }
+  }
+
+  /// Colored arrow on the white mouth tile at the base of each home
+  /// column (the outer-track tile where pawns turn into their lane),
+  /// pointing inward toward the center, matching the lane's colour.
+  void _drawEntryArrows(Canvas canvas) {
+    for (final color in PlayerColor.values) {
+      final arrowPaint = Paint()..color = _palette[color]!;
+
+      // Mouth tile = last shared-track square before the home column
+      // (relative position 50 for every colour).
+      final entry = LudoLogic.entryTile[color]!;
+      final mouthIdx = (entry + 50) % 52;
+      final pos = sharedTilePositions[mouthIdx]!;
+      final c = Offset(pos.x, pos.y);
+      final s = tileSize * 0.32;
+
+      final Offset tip;
+      final Offset b1;
+      final Offset b2;
+      switch (color) {
+        case PlayerColor.red: // travels right (toward center)
+          tip = c + Offset(s, 0);
+          b1  = c + Offset(-s * 0.7, -s * 0.8);
+          b2  = c + Offset(-s * 0.7,  s * 0.8);
+        case PlayerColor.green: // travels down (toward center)
+          tip = c + Offset(0, s);
+          b1  = c + Offset(-s * 0.8, -s * 0.7);
+          b2  = c + Offset( s * 0.8, -s * 0.7);
+        case PlayerColor.yellow: // travels left (toward center)
+          tip = c + Offset(-s, 0);
+          b1  = c + Offset( s * 0.7, -s * 0.8);
+          b2  = c + Offset( s * 0.7,  s * 0.8);
+        case PlayerColor.blue: // travels up (toward center)
+          tip = c + Offset(0, -s);
+          b1  = c + Offset(-s * 0.8,  s * 0.7);
+          b2  = c + Offset( s * 0.8,  s * 0.7);
+      }
+
+      final path = Path()
+        ..moveTo(tip.dx, tip.dy)
+        ..lineTo(b1.dx, b1.dy)
+        ..lineTo(b2.dx, b2.dy)
+        ..close();
+      canvas.drawPath(path, arrowPaint);
     }
   }
 }

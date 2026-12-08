@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../chat/screens/chat_screen.dart';
+import '../../chat/providers/chat_provider.dart';
 import '../providers/game_provider.dart';
 import '../engine/ludo_game.dart';
 import '../engine/ludo_logic.dart';
 import '../data/models/game_room_model.dart';
+import '../widgets/sub_board_hub.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../shared/theme/text_styles.dart';
@@ -23,6 +25,7 @@ class GameScreen extends ConsumerStatefulWidget {
 
 class _GameScreenState extends ConsumerState<GameScreen> {
   LudoGame? _ludoGame;
+  final List<_FloatingReaction> _activeReactions = [];
 
   @override
   void initState() {
@@ -64,6 +67,64 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       diceRoll,
       players,
     );
+  }
+
+  void _triggerReaction(String reaction) {
+    // Send message to chat stream
+    ref.read(chatProvider(widget.roomId).notifier).sendMessage(reaction);
+
+    // Spawn floating particle locally
+    final id = DateTime.now().microsecondsSinceEpoch.toString();
+    setState(() {
+      _activeReactions.add(_FloatingReaction(id: id, emoji: reaction));
+    });
+  }
+
+  Future<void> _handleExitGame() async {
+    final phase = ref.read(gameStateStreamProvider(widget.roomId)).value?.phase;
+    if (phase == 'finished' || phase == 'waiting') {
+      if (mounted) {
+        if (context.canPop()) {
+          context.pop();
+        } else {
+          context.go('/lobby');
+        }
+      }
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.card,
+        title: const Text('Leave Game?', style: AppTextStyles.heading3),
+        content: const Text(
+          'Leaving an active game will count as a loss '
+              'and your stake will be forfeited.',
+          style: AppTextStyles.bodySecondary,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Stay'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.error),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+
+    if ((confirmed ?? false) && mounted) {
+      if (context.canPop()) {
+        context.pop();
+      } else {
+        context.go('/lobby');
+      }
+    }
   }
 
   List<LudoPlayer> _sortedPlayers(
@@ -128,24 +189,15 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     final pawnsAsync      = ref.watch(gamePawnsStreamProvider(widget.roomId) as ProviderListenable<dynamic>);
     final gameActions     = ref.watch(gameProvider(widget.roomId));
 
-    // -------------------------------------------------------
-    // FIX: rewritten listener — see game_screen_listener.dart
-    // for a detailed explanation of every change.
-    // -------------------------------------------------------
     ref.listen(gameStateStreamProvider(widget.roomId), (prev, next) {
-      // FIX 1: compare against previous snapshot.
-      // Only act when the state has genuinely changed, not on every rebuild.
       final prevState = prev?.value;
       final nextState = next.value;
       if (nextState == null) return;
 
-      // FIX 2: only fire when we just entered 'moving' phase with a fresh roll.
-      // If phase or dice_roll hasn't changed since last snapshot, do nothing.
       final phaseChanged = prevState?.phase != nextState.phase;
       final rollChanged  = prevState?.diceRoll != nextState.diceRoll;
       if (!phaseChanged && !rollChanged) return;
 
-      // FIX 3: only the current turn player evaluates valid moves.
       if (nextState.phase != 'moving') return;
       if (nextState.diceRoll == null) return;
       if (nextState.currentTurn != 'user_$userId') return;
@@ -159,54 +211,16 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       if (me == null) return;
 
       if (LudoLogic.validMoves(me, nextState.diceRoll!).isEmpty) {
-        // FIX 4: use skipTurnIfNeeded which has the isSkipping guard.
         ref.read(gameProvider(roomId).notifier).skipTurnIfNeeded(players);
       }
     });
 
     return PopScope(
-      // FIX: replaced deprecated WillPopScope with PopScope
       canPop: false,
-      onPopInvoked: (didPop) async {
+      onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-
-        final phase =
-            ref.read(gameStateStreamProvider(roomId)).value?.phase;
-        if (phase == 'finished' || phase == 'waiting') {
-          if (context.mounted) context.go('/lobby');
-          return;
-        }
-
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            backgroundColor: AppColors.card,
-            title: const Text('Leave Game?', style: AppTextStyles.heading3),
-            content: const Text(
-              'Leaving an active game will count as a loss '
-                  'and your stake will be forfeited.',
-              style: AppTextStyles.bodySecondary,
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Stay'),
-              ),
-              ElevatedButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.error),
-                child: const Text('Leave'),
-              ),
-            ],
-          ),
-        );
-
-        if ((confirmed ?? false) && context.mounted) {
-          context.go('/lobby');
-        }
+        await _handleExitGame();
       },
-
       child: Scaffold(
         backgroundColor: AppColors.background,
         body: roomAsync.when(
@@ -247,80 +261,206 @@ class _GameScreenState extends ConsumerState<GameScreen> {
               }
             }
 
-            // FIX: winner check uses the actual winner field from Firebase
-            // instead of the fragile toString() search.
             final winnerId = room.state.winner;
             final isWinner = winnerId == 'user_$userId';
 
-            return SafeArea(
-              child: Column(
-                children: [
-                  _TopBar(
-                    room:   room,
-                    onExit: () => context.go('/lobby'),
-                    onChat: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            ChatScreen(roomId: widget.roomId),
-                      ),
-                    ),
-                  ),
-
-                  _PlayerIndicators(
-                    players:     players,
-                    currentTurn: roomState?.currentTurn,
-                    userId:      userId,
-                  ),
-
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: AspectRatio(
-                        aspectRatio: 1,
-                        child: _ludoGame != null
-                            ? flame.GameWidget(game: _ludoGame!)
-                            : const Center(
-                          child: CircularProgressIndicator(
-                            color: AppColors.primary,
+            return Stack(
+              children: [
+                SafeArea(
+                  child: Column(
+                    children: [
+                      _TopBar(
+                        room:   room,
+                        onExit: _handleExitGame,
+                        onChat: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                ChatScreen(roomId: widget.roomId),
                           ),
                         ),
                       ),
-                    ),
-                  ),
 
-                  _BottomControls(
-                    isMyTurn:  isMyTurn,
-                    phase:     phase,
-                    lastRoll:  diceRoll,
-                    isRolling: gameActions.isRolling,
-                    isMoving:  gameActions.isMoving,
-                    // FIX: also disable roll button while a skip is in progress
-                    isSkipping: gameActions.isSkipping,
-                    hasValidMoves: phase == 'moving' &&
-                        isMyTurn &&
-                        diceRoll != null &&
-                        _playerForUser(players, userId) != null &&
-                        LudoLogic.validMoves(
-                          _playerForUser(players, userId)!,
-                          diceRoll,
-                        ).isNotEmpty,
-                    onRoll: () => ref
-                        .read(gameProvider(roomId).notifier)
-                        .rollDice(players),
-                  ),
+                      _PlayerIndicators(
+                        players:     players,
+                        currentTurn: roomState?.currentTurn,
+                        userId:      userId,
+                      ),
 
-                  if (phase == 'finished')
-                    _WinnerBanner(
-                      isWinner: isWinner,
-                      onExit:   () => context.go('/lobby'),
-                    ),
-                ],
-              ),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          physics: const BouncingScrollPhysics(),
+                          child: Column(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.all(4),
+                                child: AspectRatio(
+                                  aspectRatio: 1,
+                                  child: _ludoGame != null
+                                      ? flame.GameWidget(game: _ludoGame!)
+                                      : const Center(
+                                    child: CircularProgressIndicator(
+                                      color: AppColors.primary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+
+                              SubBoardHub(
+                                roomId: widget.roomId,
+                                room: room,
+                                players: players,
+                                state: roomState,
+                                userId: userId,
+                                onReactionSent: _triggerReaction,
+                                onExpandChat: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        ChatScreen(roomId: widget.roomId),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      _BottomControls(
+                        isMyTurn:  isMyTurn,
+                        phase:     phase,
+                        lastRoll:  diceRoll,
+                        isRolling: gameActions.isRolling,
+                        isMoving:  gameActions.isMoving,
+                        isSkipping: gameActions.isSkipping,
+                        hasValidMoves: phase == 'moving' &&
+                            isMyTurn &&
+                            diceRoll != null &&
+                            _playerForUser(players, userId) != null &&
+                            LudoLogic.validMoves(
+                              _playerForUser(players, userId)!,
+                              diceRoll,
+                            ).isNotEmpty,
+                        onRoll: () => ref
+                            .read(gameProvider(roomId).notifier)
+                            .rollDice(players),
+                      ),
+
+                      if (phase == 'finished')
+                        _WinnerBanner(
+                          isWinner: isWinner,
+                          onExit:   () => context.go('/lobby'),
+                        ),
+                    ],
+                  ),
+                ),
+
+                // Floating reaction particle overlay stack
+                ..._activeReactions.map((reaction) => _FloatingReactionOverlay(
+                  key: ValueKey(reaction.id),
+                  reaction: reaction,
+                  onComplete: () {
+                    setState(() {
+                      _activeReactions.removeWhere((r) => r.id == reaction.id);
+                    });
+                  },
+                )),
+              ],
             );
           },
         ),
       ),
+    );
+  }
+}
+
+// -------------------------------------------------------
+// Floating Reaction Overlay Model & Widget
+// -------------------------------------------------------
+
+class _FloatingReaction {
+  final String id;
+  final String emoji;
+
+  _FloatingReaction({required this.id, required this.emoji});
+}
+
+class _FloatingReactionOverlay extends StatefulWidget {
+  final _FloatingReaction reaction;
+  final VoidCallback onComplete;
+
+  const _FloatingReactionOverlay({
+    super.key,
+    required this.reaction,
+    required this.onComplete,
+  });
+
+  @override
+  State<_FloatingReactionOverlay> createState() => _FloatingReactionOverlayState();
+}
+
+class _FloatingReactionOverlayState extends State<_FloatingReactionOverlay>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _dy;
+  late Animation<double> _opacity;
+  late Animation<double> _scale;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    );
+
+    _dy = Tween<double>(begin: 0.0, end: -280.0).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
+    );
+
+    _opacity = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.6, 1.0, curve: Curves.easeIn),
+      ),
+    );
+
+    _scale = Tween<double>(begin: 0.8, end: 2.0).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.0, 0.4, curve: Curves.elasticOut),
+      ),
+    );
+
+    _controller.forward().then((_) => widget.onComplete());
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        return Positioned(
+          bottom: 140 - _dy.value,
+          left: MediaQuery.of(context).size.width / 2 - 20,
+          child: Opacity(
+            opacity: _opacity.value.clamp(0.0, 1.0),
+            child: Transform.scale(
+              scale: _scale.value,
+              child: Text(
+                widget.reaction.emoji,
+                style: const TextStyle(fontSize: 36),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -466,7 +606,7 @@ class _BottomControls extends StatelessWidget {
   final int? lastRoll;
   final bool isRolling;
   final bool isMoving;
-  final bool isSkipping;   // FIX: new param
+  final bool isSkipping;
   final bool hasValidMoves;
   final VoidCallback onRoll;
 
@@ -481,8 +621,6 @@ class _BottomControls extends StatelessWidget {
     required this.onRoll,
   });
 
-  // FIX: dice tap is disabled during a skip so the player can't
-  // accidentally roll again while the turn-advance write is in flight.
   bool get _canRoll =>
       isMyTurn && phase == 'rolling' && !isRolling && !isSkipping;
 
@@ -564,8 +702,6 @@ class _BottomControls extends StatelessWidget {
   }
 }
 
-// FIX: WinnerBanner now receives the resolved isWinner bool instead
-// of the room object, removing the fragile toString() check entirely.
 class _WinnerBanner extends StatelessWidget {
   final bool isWinner;
   final VoidCallback onExit;

@@ -74,9 +74,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(AppStrings.register, style: AppTextStyles.heading2),
+                const Text(AppStrings.register, style: AppTextStyles.heading2),
                 const SizedBox(height: 8),
-                Text(
+                const Text(
                   'Create your account to start playing',
                   style: AppTextStyles.bodySecondary,
                 ),

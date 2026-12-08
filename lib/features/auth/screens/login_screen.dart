@@ -81,10 +81,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                       ),
                       const SizedBox(height: 16),
-                      Text(AppStrings.appName ?? 'Ludo',
+                      const Text(AppStrings.appName,
                           style: AppTextStyles.heading1),
                       const SizedBox(height: 8),
-                      Text(
+                      const Text(
                         'Play. Win. Repeat.',
                         style: AppTextStyles.bodySecondary,
                       ),
@@ -94,7 +94,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                 const SizedBox(height: 48),
 
-                Text(AppStrings.login, style: AppTextStyles.heading2),
+                const Text(AppStrings.login, style: AppTextStyles.heading2),
                 const SizedBox(height: 24),
 
                 AppTextField(

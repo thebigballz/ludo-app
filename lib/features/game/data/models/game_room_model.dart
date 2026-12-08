@@ -127,7 +127,7 @@ class GameRoomModel {
       rawPlayers.forEach((key, value) {
         if (value != null && value is Map) {
           playersMap[key.toString()] =
-              GameRoomPlayer.fromJson(value as Map<dynamic, dynamic>);
+              GameRoomPlayer.fromJson(value);
         }
       });
     }
@@ -138,7 +138,7 @@ class GameRoomModel {
     if (rawPawns != null && rawPawns is Map) {
       rawPawns.forEach((key, value) {
         pawnsMap[key.toString()] = PawnPositions.fromJson(
-          value is Map ? value as Map<dynamic, dynamic> : null,
+          value is Map ? value : null,
         );
       });
     }
@@ -146,13 +146,13 @@ class GameRoomModel {
     // Meta
     final rawMeta = json['meta'];
     final meta = rawMeta != null && rawMeta is Map
-        ? GameRoomMeta.fromJson(rawMeta as Map<dynamic, dynamic>)
+        ? GameRoomMeta.fromJson(rawMeta)
         : const GameRoomMeta(gameId: 0, status: 'waiting', stakeAmount: 0);
 
     // State
     final rawState = json['state'];
     final state = rawState != null && rawState is Map
-        ? GameRoomState.fromJson(rawState as Map<dynamic, dynamic>)
+        ? GameRoomState.fromJson(rawState)
         : const GameRoomState(turnNumber: 0, phase: 'waiting');
 
     return GameRoomModel(
