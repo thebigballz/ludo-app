@@ -18,7 +18,7 @@ class ApiClient {
         baseUrl:        AppConfig.baseUrl,
         connectTimeout: const Duration(milliseconds: AppConfig.connectTimeout),
         receiveTimeout: const Duration(milliseconds: AppConfig.receiveTimeout),
-        validateStatus: (status) => status != null && status < 500,
+        validateStatus: (status) => status != null && status >= 200 && status < 300,
       ),
     );
 
@@ -29,8 +29,24 @@ class ApiClient {
 
   static Never handleError(DioException e) {
     final statusCode = e.response?.statusCode;
-    final message    = e.response?.data?['message']
-        ?? AppStrings.error;
+    String message = AppStrings.error;
+
+    if (e.response?.data is Map) {
+      final data = e.response?.data as Map;
+      if (data['message'] != null && data['message'].toString().isNotEmpty) {
+        message = data['message'].toString();
+      } else if (data['errors'] != null && data['errors'] is Map) {
+        final errors = data['errors'] as Map;
+        if (errors.values.isNotEmpty && errors.values.first is List) {
+          final firstList = errors.values.first as List;
+          if (firstList.isNotEmpty) {
+            message = firstList.first.toString();
+          }
+        }
+      }
+    } else if (e.message != null && e.message!.isNotEmpty) {
+      message = e.message!;
+    }
 
     switch (e.type) {
       case DioExceptionType.connectionTimeout:
@@ -40,11 +56,10 @@ class ApiClient {
 
       case DioExceptionType.badResponse:
         if (statusCode == 401) throw const UnauthorizedException();
-        if (statusCode == 422) throw ServerException(message: message, statusCode: statusCode);
         throw ServerException(message: message, statusCode: statusCode);
 
       default:
-        throw ServerException(message: e.message ?? AppStrings.error);
+        throw ServerException(message: message, statusCode: statusCode);
     }
   }
 }

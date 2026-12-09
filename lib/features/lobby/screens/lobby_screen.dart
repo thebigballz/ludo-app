@@ -160,7 +160,20 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(AppStrings.lobby),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(AppStrings.lobby, style: AppTextStyles.heading3),
+            if (authState.user?.name != null)
+              Text(
+                'Welcome, ${authState.user!.name}',
+                style: AppTextStyles.caption.copyWith(
+                  color: AppColors.secondary,
+                  fontSize: 11,
+                ),
+              ),
+          ],
+        ),
         actions: [
           // Wallet balance chip
           Padding(

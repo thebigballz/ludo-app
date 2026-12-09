@@ -141,7 +141,11 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       final userId = int.tryParse(key.replaceAll('user_', ''));
       if (userId == null) return;
 
-      final player = LudoPlayer(userId: userId, color: roomPlayer.playerColor);
+      final player = LudoPlayer(
+        userId: userId,
+        name:   roomPlayer.name,
+        color:  roomPlayer.playerColor,
+      );
 
       final pawnPositions = pawns[key];
       if (pawnPositions != null) {
@@ -571,7 +575,7 @@ class _PlayerIndicators extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  isMe ? 'You' : player.color.name,
+                  isMe ? 'You (${player.name})' : player.name,
                   style: AppTextStyles.caption.copyWith(
                     color: isActive
                         ? AppColors.textPrimary

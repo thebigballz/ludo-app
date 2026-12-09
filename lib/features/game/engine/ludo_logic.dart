@@ -25,11 +25,13 @@ class Pawn {
 
 class LudoPlayer {
   final int userId;
+  final String name;
   final PlayerColor color;
   final List<Pawn> pawns;
 
   LudoPlayer({
     required this.userId,
+    this.name = 'Player',
     required this.color,
   }) : pawns = List.generate(
     4,
