@@ -32,6 +32,9 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(gameProvider(widget.roomId).notifier).setConnected(true);
+      // Setup the disconnect handler to automatically mark the player offline
+      // when the Firebase connection is lost.
+      ref.read(gameProvider(widget.roomId).notifier).setupDisconnectHandler();
     });
   }
 

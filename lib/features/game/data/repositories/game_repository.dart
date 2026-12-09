@@ -95,4 +95,19 @@ class GameRepository {
       'last_seen': ServerValue.timestamp,
     });
   }
+
+  /// Sets up an onDisconnect handler to mark the player as disconnected
+  /// when the client loses Firebase connection.
+  Future<void> setupDisconnectHandler(
+      String roomId,
+      int userId,
+      ) async {
+    final playerRef = _roomRef(roomId).child('players/user_$userId');
+
+    // When Firebase detects the connection is dropping, set is_connected to false.
+    await playerRef.onDisconnect().update({
+      'is_connected': false,
+      'last_seen': ServerValue.timestamp,
+    });
+  }
 }

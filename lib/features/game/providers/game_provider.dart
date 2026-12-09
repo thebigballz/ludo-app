@@ -145,6 +145,17 @@ class GameNotifier extends StateNotifier<GameActionState> {
     await _repository.setPlayerConnected(_roomId, _userId, connected);
   }
 
+  /// Called when entering the game screen — sets up the disconnect handler
+  /// to automatically mark the player offline when connection is lost.
+  Future<void> setupDisconnectHandler() async {
+    try {
+      await _repository.setupDisconnectHandler(_roomId, _userId);
+    } catch (e) {
+      // Silently fail — disconnect handling is best-effort
+      print('Failed to setup disconnect handler: $e');
+    }
+  }
+
   String _messageFromError(Object error) {
     final message = error.toString();
     return message.startsWith('DioException')
