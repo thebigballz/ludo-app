@@ -56,11 +56,21 @@ class LudoGame extends FlameGame {
 
   /// Sync pawn positions from Firebase and ensure components exist for all players.
   void syncPlayers(List<LudoPlayer> players) {
-    if (!isLoaded) return;
-
     allPawns.clear();
     for (final player in players) {
       allPawns[player.color] = player.pawns;
+    }
+
+    if (!isLoaded) return;
+
+    final activeColors = allPawns.keys.toSet();
+    for (final component in children.whereType<PawnComponent>().toList()) {
+      if (!activeColors.contains(component.pawn.color)) {
+        component.removeFromParent();
+      }
+    }
+
+    for (final player in players) {
       for (final pawn in player.pawns) {
         _addPawnComponent(pawn);
       }

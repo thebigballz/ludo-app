@@ -1,8 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/models/game_room_model.dart';
 import '../data/repositories/game_repository.dart';
 import '../engine/ludo_logic.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../../core/errors/exceptions.dart';
+import '../../../core/services/audio_service.dart';
 
 final gameRepositoryProvider = Provider<GameRepository>((ref) {
   return GameRepository();
@@ -32,6 +35,7 @@ StreamProvider.family<Map<String, PawnPositions>, String>(
 );
 
 class GameActionState {
+  final bool isStarting;
   final bool isRolling;
   final bool isMoving;
   final bool isSkipping;
@@ -40,6 +44,7 @@ class GameActionState {
   final String? error;
 
   const GameActionState({
+    this.isStarting = false,
     this.isRolling = false,
     this.isMoving = false,
     this.isSkipping = false,
@@ -49,20 +54,23 @@ class GameActionState {
   });
 
   GameActionState copyWith({
+    bool? isStarting,
     bool? isRolling,
     bool? isMoving,
     bool? isSkipping,
     int? lastRoll,
     List<int>? rollHistory,
     String? error,
+    bool clearError = false,
   }) {
     return GameActionState(
+      isStarting: isStarting ?? this.isStarting,
       isRolling: isRolling ?? this.isRolling,
       isMoving: isMoving ?? this.isMoving,
       isSkipping: isSkipping ?? this.isSkipping,
       lastRoll: lastRoll ?? this.lastRoll,
       rollHistory: rollHistory ?? this.rollHistory,
-      error: error,
+      error: clearError ? null : (error ?? this.error),
     );
   }
 }
@@ -71,63 +79,144 @@ class GameNotifier extends StateNotifier<GameActionState> {
   final GameRepository _repository;
   final int _userId;
   final String _roomId;
+  final Ref _ref;
 
-  GameNotifier(this._repository, this._userId, this._roomId)
+  Future<void>? _activeRollFuture;
+  String? _lastSkippedTurnKey;
+
+  GameNotifier(this._repository, this._userId, this._roomId, this._ref)
       : super(const GameActionState());
 
-  Future<int?> _gameId() => _repository.getGameId(_roomId);
+  Future<int?> _gameId([int? providedGameId]) async {
+    if (providedGameId != null && providedGameId > 0) {
+      return providedGameId;
+    }
 
-  Future<void> rollDice(List<LudoPlayer> players) async {
-    if (state.isRolling || state.isSkipping || state.isMoving) return;
+    final roomFromStream = _ref.read(gameRoomStreamProvider(_roomId)).value;
+    if (roomFromStream != null && roomFromStream.meta.gameId > 0) {
+      return roomFromStream.meta.gameId;
+    }
 
-    state = state.copyWith(isRolling: true, error: null);
+    return await _repository.getGameId(_roomId);
+  }
 
+  Future<void> startGame([int? providedGameId]) async {
+    if (state.isStarting) return;
+
+    state = state.copyWith(isStarting: true, clearError: true);
     try {
-      final gameId = await _gameId();
+      final gameId = await _gameId(providedGameId);
+      if (gameId == null) {
+        throw StateError('Game ID is unavailable.');
+      }
+
+      await _repository.startGame(gameId);
+      if (mounted) {
+        state = state.copyWith(isStarting: false);
+      }
+    } catch (e) {
+      if (mounted) {
+        state = state.copyWith(
+          isStarting: false,
+          error: _messageFromError(e),
+        );
+      }
+    }
+  }
+
+  Future<void> rollDice(List<LudoPlayer> players, [int? providedGameId]) async {
+    if (state.isRolling || state.isSkipping || state.isMoving || state.isStarting) {
+      return;
+    }
+
+    state = state.copyWith(isRolling: true, clearError: true);
+    LudoAudio.diceRoll();
+
+    final future = _performRoll(providedGameId);
+    _activeRollFuture = future;
+    await future;
+    if (identical(_activeRollFuture, future)) {
+      _activeRollFuture = null;
+    }
+  }
+
+  Future<void> _performRoll([int? providedGameId]) async {
+    try {
+      final gameId = await _gameId(providedGameId);
       if (gameId == null) {
         throw StateError('Game ID is unavailable.');
       }
 
       final roll = await _repository.requestDiceRoll(gameId);
-      state = state.copyWith(
-        isRolling: false,
-        lastRoll: roll,
-      );
+      if (mounted) {
+        state = state.copyWith(
+          isRolling: false,
+          lastRoll: roll,
+        );
+      }
     } catch (e) {
-      state = state.copyWith(
-        isRolling: false,
-        error: _messageFromError(e),
-      );
+      if (mounted) {
+        state = state.copyWith(
+          isRolling: false,
+          error: _messageFromError(e),
+        );
+      }
     }
   }
 
-  Future<void> skipTurnIfNeeded(List<LudoPlayer> players) async {
-    if (state.isSkipping || state.isRolling || state.isMoving) return;
+  Future<void> skipTurnIfNeeded({
+    required int turnNumber,
+    required int diceRoll,
+    int? providedGameId,
+  }) async {
+    final turnKey = '$turnNumber:$diceRoll';
+    if (_lastSkippedTurnKey == turnKey || state.isSkipping || state.isMoving) {
+      return;
+    }
 
-    state = state.copyWith(isSkipping: true, error: null);
+    _lastSkippedTurnKey = turnKey;
+    state = state.copyWith(isSkipping: true, clearError: true);
+
     try {
-      final gameId = await _gameId();
+      // Wait for an in-flight /roll HTTP response so we never drop the skip
+      // due to Firebase pushing the new dice_roll before HTTP completes.
+      if (_activeRollFuture != null) {
+        await _activeRollFuture;
+      }
+
+      // Brief pause so players can see the rolled die before passing turn.
+      await Future.delayed(const Duration(milliseconds: 900));
+      if (!mounted) return;
+
+      final gameId = await _gameId(providedGameId);
       if (gameId == null) {
         throw StateError('Game ID is unavailable.');
       }
+
       await _repository.skipTurn(gameId);
     } catch (e) {
-      state = state.copyWith(error: _messageFromError(e));
+      _lastSkippedTurnKey = null;
+      if (mounted) {
+        state = state.copyWith(error: _messageFromError(e));
+      }
     } finally {
-      state = state.copyWith(isSkipping: false);
+      if (mounted) {
+        state = state.copyWith(isSkipping: false);
+      }
     }
   }
 
   Future<void> movePawn(
       Pawn pawn,
       int diceRoll,
-      List<LudoPlayer> allPlayers,
-      ) async {
+      List<LudoPlayer> allPlayers, {
+      int? providedGameId,
+      }) async {
     if (state.isMoving || state.isRolling || state.isSkipping) return;
 
-    state = state.copyWith(isMoving: true, error: null);
+    state = state.copyWith(isMoving: true, clearError: true);
     try {
-      final gameId = await _gameId();
+      final gameId = await _gameId(providedGameId);
       if (gameId == null) {
         throw StateError('Game ID is unavailable.');
       }
@@ -135,14 +224,20 @@ class GameNotifier extends StateNotifier<GameActionState> {
       final pawnIndex = int.parse(pawn.id.replaceFirst('p', '')) - 1;
       await _repository.movePawn(gameId, pawnIndex);
     } catch (e) {
-      state = state.copyWith(error: _messageFromError(e));
+      if (mounted) {
+        state = state.copyWith(error: _messageFromError(e));
+      }
     } finally {
-      state = state.copyWith(isMoving: false);
+      if (mounted) {
+        state = state.copyWith(isMoving: false);
+      }
     }
   }
 
   Future<void> setConnected(bool connected) async {
-    await _repository.setPlayerConnected(_roomId, _userId, connected);
+    try {
+      await _repository.setPlayerConnected(_roomId, _userId, connected);
+    } catch (_) {}
   }
 
   /// Called when entering the game screen — sets up the disconnect handler
@@ -152,11 +247,14 @@ class GameNotifier extends StateNotifier<GameActionState> {
       await _repository.setupDisconnectHandler(_roomId, _userId);
     } catch (e) {
       // Silently fail — disconnect handling is best-effort
-      print('Failed to setup disconnect handler: $e');
+      debugPrint('Failed to setup disconnect handler: $e');
     }
   }
 
   String _messageFromError(Object error) {
+    if (error is ServerException) return error.message;
+    if (error is NetworkException) return 'No internet connection.';
+    if (error is UnauthorizedException) return 'Session expired. Please login again.';
     final message = error.toString();
     return message.startsWith('DioException')
         ? 'The server rejected the action. Please try again.'
@@ -169,6 +267,6 @@ final gameProvider = StateNotifierProvider
       (ref, String roomId) {
     final repo = ref.watch(gameRepositoryProvider);
     final userId = ref.watch(authProvider).user?.id ?? 0;
-    return GameNotifier(repo, userId, roomId);
+    return GameNotifier(repo, userId, roomId, ref);
   },
 );

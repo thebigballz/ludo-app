@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/models/user_model.dart';
 import '../data/repositories/auth_repository.dart';
@@ -14,23 +15,27 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
 class AuthState {
   final UserModel? user;
   final bool isLoading;
+  final bool isInitialized;
   final String? error;
 
   const AuthState({
     this.user,
     this.isLoading = false,
+    this.isInitialized = false,
     this.error,
   });
 
   AuthState copyWith({
     UserModel? user,
     bool? isLoading,
+    bool? isInitialized,
     String? error,
   }) {
     return AuthState(
-      user:      user ?? this.user,
-      isLoading: isLoading ?? this.isLoading,
-      error:     error,
+      user:          user ?? this.user,
+      isLoading:     isLoading ?? this.isLoading,
+      isInitialized: isInitialized ?? this.isInitialized,
+      error:         error,
     );
   }
 
@@ -46,13 +51,23 @@ class AuthNotifier extends StateNotifier<AuthState> {
   }
 
   Future<void> _loadCachedUser() async {
-    final user  = await _repository.getCachedUser();
-    final token = await SecureStorage.getToken();
+    try {
+      final user  = await _repository.getCachedUser();
+      final token = await SecureStorage.getToken();
 
-    if (user != null && token != null) {
-      // Sign into Firebase with cached Laravel token
-      await FirebaseAuthService.signInWithCustomToken(token);
-      state = state.copyWith(user: user);
+      if (user != null && token != null) {
+        // Sign into Firebase with cached Laravel token
+        try {
+          await FirebaseAuthService.signInWithCustomToken(token);
+        } catch (e) {
+          debugPrint('Firebase auth error during cached login: $e');
+        }
+        state = state.copyWith(user: user, isInitialized: true);
+      } else {
+        state = state.copyWith(isInitialized: true);
+      }
+    } catch (e) {
+      state = state.copyWith(isInitialized: true);
     }
   }
 
@@ -72,12 +87,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
       final token = await SecureStorage.getToken();
       if (token != null) {
         await FirebaseAuthService.signInWithCustomToken(token);
-        print(
+        debugPrint(
           'FIREBASE UID: ${FirebaseAuthService.currentUser?.uid}',
         );
       }
 
-      state = state.copyWith(user: user, isLoading: false);
+      state = state.copyWith(user: user, isLoading: false, isInitialized: true);
       return true;
     } on ServerException catch (e) {
       state = state.copyWith(isLoading: false, error: e.message);
@@ -129,7 +144,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         await FirebaseAuthService.signInWithCustomToken(token);
       }
 
-      state = state.copyWith(user: user, isLoading: false);
+      state = state.copyWith(user: user, isLoading: false, isInitialized: true);
       return true;
     } on ServerException catch (e) {
       state = state.copyWith(isLoading: false, error: e.message);
@@ -149,7 +164,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
   Future<void> logout() async {
     await _repository.logout();
     await FirebaseAuthService.signOut();
-    state = const AuthState();
+    state = const AuthState(isInitialized: true);
   }
 }
 

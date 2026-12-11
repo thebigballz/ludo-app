@@ -32,7 +32,48 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     });
   }
 
+  Future<void> _showDepositDialog(double stakeAmount, double currentBalance) async {
+    final shouldDeposit = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.card,
+        title: const Text('Insufficient Balance', style: AppTextStyles.heading3),
+        content: Text(
+          currentBalance <= 0
+              ? 'You do not have any wallet balance to join this table (Stake: ${Formatters.currency(stakeAmount)}).\n\nWould you like to deposit funds now?'
+              : 'Your wallet balance of ${Formatters.currency(currentBalance)} is not enough to join this table (Stake: ${Formatters.currency(stakeAmount)}).\n\nWould you like to deposit funds now?',
+          style: AppTextStyles.bodySecondary,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.success,
+            ),
+            child: const Text('Deposit'),
+          ),
+        ],
+      ),
+    );
+
+    if ((shouldDeposit ?? false) && mounted) {
+      context.push('/wallet/deposit');
+    }
+  }
+
   Future<void> _joinTable(GameModel game) async {
+    final authState = ref.read(authProvider);
+    final userBalance = authState.user?.balance ?? 0;
+
+    if (game.stakeAmount > 0 && userBalance < game.stakeAmount) {
+      await _showDepositDialog(game.stakeAmount, userBalance);
+      return;
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -40,7 +81,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
         title: const Text('Join Table', style: AppTextStyles.heading3),
         content: Text(
           'Stake: ${Formatters.currency(game.stakeAmount)}\n'
-              'Players: ${game.playerCount}/4\n\n'
+              'Players: ${game.playerCount}/${game.maxPlayers}\n\n'
               'Your wallet will be debited immediately.',
           style: AppTextStyles.bodySecondary,
         ),
@@ -66,8 +107,12 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     if (game_ != null) {
       context.push('/game/${game_.firebaseRoomId}');
     } else {
-      final error = ref.read(lobbyProvider).error;
-      AppSnackbar.error(context, error ?? AppStrings.error);
+      final error = ref.read(lobbyProvider).actionError;
+      if (error != null && (error.toLowerCase().contains('balance') || error.toLowerCase().contains('insufficient'))) {
+        await _showDepositDialog(game.stakeAmount, userBalance);
+      } else {
+        AppSnackbar.error(context, error ?? AppStrings.error);
+      }
     }
   }
 
@@ -109,7 +154,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     if (success) {
       AppSnackbar.success(context, 'Left table. Stake refunded.');
     } else {
-      final error = ref.read(lobbyProvider).error;
+      final error = ref.read(lobbyProvider).actionError;
       AppSnackbar.error(context, error ?? AppStrings.error);
     }
   }
@@ -477,7 +522,7 @@ class _TableCard extends StatelessWidget {
             Row(
               children: [
                 Text(
-                  '${game.playerCount}/4 players',
+                  '${game.playerCount}/${game.maxPlayers} players',
                   style: AppTextStyles.caption,
                 ),
                 const SizedBox(width: 12),

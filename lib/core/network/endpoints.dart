@@ -11,12 +11,13 @@ class Endpoints {
   static const String withdraw           = '/wallet/withdraw';
 
   // Games
-  static const String games      = '/games';
-  static const String joinGame   = '/games/join';
-  static const String gameResult = '/games/result';
+  static const String games       = '/games';
+  static const String joinGame    = '/games/join';
+  static const String gameResult  = '/games/result';
   static const String leaderboard = '/leaderboard';
   static String leaveGame(int gameId) => '/games/$gameId/leave';
-  static String rollDice(int gameId) => '/games/$gameId/roll';
-  static String movePawn(int gameId) => '/games/$gameId/move';
-  static String skipTurn(int gameId) => '/games/$gameId/skip';
+  static String startGame(int gameId) => '/games/$gameId/start';
+  static String rollDice(int gameId)  => '/games/$gameId/roll';
+  static String movePawn(int gameId)  => '/games/$gameId/move';
+  static String skipTurn(int gameId)  => '/games/$gameId/skip';
 }

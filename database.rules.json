@@ -9,10 +9,7 @@
         ".write": false,
 
         "state": {
-          "roll_request": {
-            ".write": "auth != null && root.child('games/' + $roomId + '/state/current_turn').val() === ('user_' + auth.uid) && root.child('games/' + $roomId + '/state/phase').val() === 'rolling'",
-            ".validate": "newData.exists() && newData.val() === true"
-          }
+          ".write": false
         },
 
         "players": {
@@ -24,18 +21,12 @@
             "last_seen": {
               ".write": "auth != null && $userId === ('user_' + auth.uid)",
               ".validate": "newData.isNumber()"
-            },
-            "is_ready": {
-              ".write": "auth != null && $userId === ('user_' + auth.uid)",
-              ".validate": "newData.isBoolean()"
             }
           }
         },
 
         "pawns": {
-          "$userId": {
-            ".write": "auth != null && $userId === ('user_' + auth.uid) && root.child('games/' + $roomId + '/state/current_turn').val() === ('user_' + auth.uid)"
-          }
+          ".write": false
         },
 
         "chat": {

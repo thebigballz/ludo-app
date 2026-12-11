@@ -44,7 +44,7 @@ class GameRepository {
       if (raw == null || raw is! Map) return {};
       final result = <String, PawnPositions>{};
       try {
-        (raw).forEach((key, value) {
+        raw.forEach((key, value) {
           result[key.toString()] = PawnPositions.fromJson(
             value is Map ? value : null,
           );
@@ -55,34 +55,76 @@ class GameRepository {
   }
 
   Future<int?> getGameId(String roomId) async {
-    final snapshot = await _roomRef(roomId).child('meta/game_id').get();
-    final value = snapshot.value;
-    return value is int ? value : int.tryParse(value?.toString() ?? '');
+    try {
+      final snapshot = await _roomRef(roomId).child('meta/game_id').get();
+      final value = snapshot.value;
+      if (value != null) {
+        final parsed = value is num ? value.toInt() : int.tryParse(value.toString());
+        if (parsed != null && parsed > 0) return parsed;
+      }
+    } catch (_) {}
+
+    try {
+      final roomSnap = await _roomRef(roomId).get();
+      final val = roomSnap.value;
+      if (val is Map) {
+        final meta = val['meta'];
+        if (meta is Map) {
+          final gid = meta['game_id'];
+          final parsed = gid is num ? gid.toInt() : int.tryParse(gid?.toString() ?? '');
+          if (parsed != null && parsed > 0) return parsed;
+        }
+      }
+    } catch (_) {}
+
+    return null;
+  }
+
+  /// Ask the Laravel API to start a waiting game once min players & timer are met.
+  Future<void> startGame(int gameId) async {
+    try {
+      await _dio.post(Endpoints.startGame(gameId));
+    } on DioException catch (e) {
+      ApiClient.handleError(e);
+    }
   }
 
   /// Ask the Laravel API to generate the authoritative dice roll.
   Future<int> requestDiceRoll(int gameId) async {
-    final response = await _dio.post(Endpoints.rollDice(gameId));
-    final data = response.data;
+    try {
+      final response = await _dio.post(Endpoints.rollDice(gameId));
+      final data = response.data;
 
-    if (data is! Map || data['dice_roll'] is! int) {
-      throw StateError('Invalid dice-roll response from server.');
+      final roll = data is Map ? (data['dice_roll'] as num?)?.toInt() : null;
+      if (roll == null) {
+        throw StateError('Invalid dice-roll response from server.');
+      }
+
+      return roll;
+    } on DioException catch (e) {
+      ApiClient.handleError(e);
     }
-
-    return data['dice_roll'] as int;
   }
 
   /// Ask the Laravel API to validate and apply a pawn move.
   Future<void> movePawn(int gameId, int pawnIndex) async {
-    await _dio.post(
-      Endpoints.movePawn(gameId),
-      data: {'pawn_index': pawnIndex},
-    );
+    try {
+      await _dio.post(
+        Endpoints.movePawn(gameId),
+        data: {'pawn_index': pawnIndex},
+      );
+    } on DioException catch (e) {
+      ApiClient.handleError(e);
+    }
   }
 
   /// Ask the Laravel API to advance the turn when no legal pawn move exists.
   Future<void> skipTurn(int gameId) async {
-    await _dio.post(Endpoints.skipTurn(gameId));
+    try {
+      await _dio.post(Endpoints.skipTurn(gameId));
+    } on DioException catch (e) {
+      ApiClient.handleError(e);
+    }
   }
 
   Future<void> setPlayerConnected(

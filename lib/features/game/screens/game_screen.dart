@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:core';
+import 'dart:math';
 import 'package:flame/game.dart' as flame;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +15,7 @@ import '../widgets/sub_board_hub.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../shared/theme/text_styles.dart';
+import '../../../shared/widgets/app_snackbar.dart';
 import '../../../core/utils/formatters.dart';
 
 class GameScreen extends ConsumerStatefulWidget {
@@ -25,22 +28,35 @@ class GameScreen extends ConsumerStatefulWidget {
 
 class _GameScreenState extends ConsumerState<GameScreen> {
   LudoGame? _ludoGame;
+  late final GameNotifier _gameNotifier;
+  Timer? _countdownTimer;
   final List<_FloatingReaction> _activeReactions = [];
+  final Set<String> _processedMessageIds = {};
 
   @override
   void initState() {
     super.initState();
+    _gameNotifier = ref.read(gameProvider(widget.roomId).notifier);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(gameProvider(widget.roomId).notifier).setConnected(true);
-      // Setup the disconnect handler to automatically mark the player offline
-      // when the Firebase connection is lost.
-      ref.read(gameProvider(widget.roomId).notifier).setupDisconnectHandler();
+      _gameNotifier.setConnected(true);
+      _gameNotifier.setupDisconnectHandler();
+    });
+
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final room = ref.read(gameRoomStreamProvider(widget.roomId)).value;
+      final phase = ref.read(gameStateStreamProvider(widget.roomId)).value?.phase ?? 'waiting';
+      final canStartAtMs = room?.meta.canStartAtMs;
+      if (phase == 'waiting' && canStartAtMs != null) {
+        setState(() {});
+      }
     });
   }
 
   @override
   void dispose() {
-    ref.read(gameProvider(widget.roomId).notifier).setConnected(false);
+    _countdownTimer?.cancel();
+    _gameNotifier.setConnected(false);
     super.dispose();
   }
 
@@ -69,18 +85,14 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       pawn,
       diceRoll,
       players,
+      providedGameId: room.meta.gameId,
     );
   }
 
   void _triggerReaction(String reaction) {
-    // Send message to chat stream
+    // Send reaction to chat stream — Firebase broadcast will spawn
+    // floating particle overlays across ALL connected devices simultaneously!
     ref.read(chatProvider(widget.roomId).notifier).sendMessage(reaction);
-
-    // Spawn floating particle locally
-    final id = DateTime.now().microsecondsSinceEpoch.toString();
-    setState(() {
-      _activeReactions.add(_FloatingReaction(id: id, emoji: reaction));
-    });
   }
 
   Future<void> _handleExitGame() async {
@@ -188,6 +200,14 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     final pawnsAsync      = ref.watch(gamePawnsStreamProvider(widget.roomId) as ProviderListenable<dynamic>);
     final gameActions     = ref.watch(gameProvider(widget.roomId));
 
+    // Surface server / network errors for roll, move, skip, and start actions
+    ref.listen<GameActionState>(gameProvider(widget.roomId), (prev, next) {
+      if (next.error != null && next.error != prev?.error && mounted) {
+        AppSnackbar.error(context, next.error!);
+      }
+    });
+
+    // Listen to game turn state changes
     ref.listen(gameStateStreamProvider(widget.roomId), (prev, next) {
       final prevState = prev?.value;
       final nextState = next.value;
@@ -195,7 +215,8 @@ class _GameScreenState extends ConsumerState<GameScreen> {
 
       final phaseChanged = prevState?.phase != nextState.phase;
       final rollChanged  = prevState?.diceRoll != nextState.diceRoll;
-      if (!phaseChanged && !rollChanged) return;
+      final turnChanged  = prevState?.turnNumber != nextState.turnNumber;
+      if (!phaseChanged && !rollChanged && !turnChanged) return;
 
       if (nextState.phase != 'moving') return;
       if (nextState.diceRoll == null) return;
@@ -210,7 +231,53 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       if (me == null) return;
 
       if (LudoLogic.validMoves(me, nextState.diceRoll!).isEmpty) {
-        ref.read(gameProvider(roomId).notifier).skipTurnIfNeeded(players);
+        ref.read(gameProvider(roomId).notifier).skipTurnIfNeeded(
+          turnNumber: nextState.turnNumber,
+          diceRoll: nextState.diceRoll!,
+          providedGameId: room.meta.gameId,
+        );
+      }
+    });
+
+    // Listen to incoming chat/reaction messages to spawn synchronized floating overlays across all devices
+    ref.listen(chatMessagesProvider(widget.roomId), (prev, next) {
+      final messages = next.value;
+      if (messages == null || messages.isEmpty) return;
+
+      final room = roomAsync.value;
+      if (room == null) return;
+      final pawns = pawnsAsync.value ?? {};
+      final players = _sortedPlayers(room, pawns);
+
+      final now = DateTime.now();
+
+      for (final msg in messages) {
+        if (_processedMessageIds.contains(msg.id)) continue;
+        _processedMessageIds.add(msg.id);
+
+        // Only animate messages created within the last 8 seconds
+        final age = now.difference(msg.dateTime).inSeconds;
+        if (age > 8) continue;
+
+        final sender = players.firstWhere(
+          (p) => p.userId == msg.userId,
+          orElse: () => LudoPlayer(
+            userId: msg.userId,
+            name: msg.name,
+            color: PlayerColor.red,
+          ),
+        );
+
+        if (mounted) {
+          setState(() {
+            _activeReactions.add(_FloatingReaction(
+              id: msg.id,
+              emoji: msg.message,
+              senderName: msg.name,
+              senderColor: sender.color,
+            ));
+          });
+        }
       }
     });
 
@@ -238,6 +305,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
             final isMyTurn  = roomState?.currentTurn == 'user_$userId';
             final phase     = roomState?.phase ?? 'waiting';
             final diceRoll  = roomState?.diceRoll;
+            final me        = _playerForUser(players, userId);
 
             if (_ludoGame == null && players.isNotEmpty) {
               _ludoGame = LudoGame(
@@ -252,15 +320,14 @@ class _GameScreenState extends ConsumerState<GameScreen> {
               _ludoGame!.onPawnTapped = _onPawnTapped;
               _ludoGame!.syncPlayers(players);
 
-              if (phase == 'moving' && isMyTurn && diceRoll != null) {
-                final me = players.firstWhere((p) => p.userId == userId);
+              if (phase == 'moving' && isMyTurn && diceRoll != null && me != null) {
                 _ludoGame!.setValidMoves(LudoLogic.validMoves(me, diceRoll));
               } else {
                 _ludoGame!.clearHighlights();
               }
             }
 
-            final winnerId = room.state.winner;
+            final winnerId = roomState?.winner ?? room.state.winner;
             final isWinner = winnerId == 'user_$userId';
 
             return Stack(
@@ -326,24 +393,28 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                       ),
 
                       _BottomControls(
-                        playerCount: players.length,
-                        isMyTurn:    isMyTurn,
-                        phase:       phase,
-                        lastRoll:    diceRoll,
-                        isRolling:   gameActions.isRolling,
-                        isMoving:    gameActions.isMoving,
-                        isSkipping:  gameActions.isSkipping,
+                        playerCount:  players.length,
+                        minPlayers:   room.meta.minPlayers,
+                        maxPlayers:   room.meta.maxPlayers,
+                        canStartAtMs: room.meta.canStartAtMs,
+                        isMyTurn:     isMyTurn,
+                        phase:        phase,
+                        lastRoll:     diceRoll ?? gameActions.lastRoll,
+                        isStarting:   gameActions.isStarting,
+                        isRolling:    gameActions.isRolling,
+                        isMoving:     gameActions.isMoving,
+                        isSkipping:   gameActions.isSkipping,
                         hasValidMoves: phase == 'moving' &&
                             isMyTurn &&
                             diceRoll != null &&
-                            _playerForUser(players, userId) != null &&
-                            LudoLogic.validMoves(
-                              _playerForUser(players, userId)!,
-                              diceRoll,
-                            ).isNotEmpty,
+                            me != null &&
+                            LudoLogic.validMoves(me, diceRoll).isNotEmpty,
                         onRoll: () => ref
                             .read(gameProvider(roomId).notifier)
-                            .rollDice(players),
+                            .rollDice(players, room.meta.gameId),
+                        onStartGame: () => ref
+                            .read(gameProvider(roomId).notifier)
+                            .startGame(room.meta.gameId),
                       ),
 
                       if (phase == 'finished')
@@ -360,9 +431,11 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                   key: ValueKey(reaction.id),
                   reaction: reaction,
                   onComplete: () {
-                    setState(() {
-                      _activeReactions.removeWhere((r) => r.id == reaction.id);
-                    });
+                    if (mounted) {
+                      setState(() {
+                        _activeReactions.removeWhere((r) => r.id == reaction.id);
+                      });
+                    }
                   },
                 )),
               ],
@@ -381,8 +454,15 @@ class _GameScreenState extends ConsumerState<GameScreen> {
 class _FloatingReaction {
   final String id;
   final String emoji;
+  final String senderName;
+  final PlayerColor senderColor;
 
-  _FloatingReaction({required this.id, required this.emoji});
+  _FloatingReaction({
+    required this.id,
+    required this.emoji,
+    required this.senderName,
+    required this.senderColor,
+  });
 }
 
 class _FloatingReactionOverlay extends StatefulWidget {
@@ -406,12 +486,21 @@ class _FloatingReactionOverlayState extends State<_FloatingReactionOverlay>
   late Animation<double> _opacity;
   late Animation<double> _scale;
 
+  Color _colorForPlayer(PlayerColor color) {
+    switch (color) {
+      case PlayerColor.red:    return AppColors.red;
+      case PlayerColor.green:  return AppColors.green;
+      case PlayerColor.yellow: return AppColors.yellow;
+      case PlayerColor.blue:   return AppColors.blue;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1800),
+      duration: const Duration(milliseconds: 2200),
     );
 
     _dy = Tween<double>(begin: 0.0, end: -280.0).animate(
@@ -421,14 +510,14 @@ class _FloatingReactionOverlayState extends State<_FloatingReactionOverlay>
     _opacity = Tween<double>(begin: 1.0, end: 0.0).animate(
       CurvedAnimation(
         parent: _controller,
-        curve: const Interval(0.6, 1.0, curve: Curves.easeIn),
+        curve: const Interval(0.65, 1.0, curve: Curves.easeIn),
       ),
     );
 
-    _scale = Tween<double>(begin: 0.8, end: 2.0).animate(
+    _scale = Tween<double>(begin: 0.7, end: 1.2).animate(
       CurvedAnimation(
         parent: _controller,
-        curve: const Interval(0.0, 0.4, curve: Curves.elasticOut),
+        curve: const Interval(0.0, 0.35, curve: Curves.elasticOut),
       ),
     );
 
@@ -443,19 +532,59 @@ class _FloatingReactionOverlayState extends State<_FloatingReactionOverlay>
 
   @override
   Widget build(BuildContext context) {
+    final playerColor = _colorForPlayer(widget.reaction.senderColor);
+
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, child) {
         return Positioned(
           bottom: 140 - _dy.value,
-          left: MediaQuery.of(context).size.width / 2 - 20,
+          left: MediaQuery.of(context).size.width / 2 - 90,
           child: Opacity(
             opacity: _opacity.value.clamp(0.0, 1.0),
             child: Transform.scale(
               scale: _scale.value,
-              child: Text(
-                widget.reaction.emoji,
-                style: const TextStyle(fontSize: 36),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.card,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: playerColor, width: 2),
+                  boxShadow: [
+                    BoxShadow(
+                      color: playerColor.withValues(alpha: 0.4),
+                      blurRadius: 10,
+                      spreadRadius: 1,
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: playerColor,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      widget.reaction.senderName,
+                      style: AppTextStyles.caption.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.textPrimary,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      widget.reaction.emoji,
+                      style: const TextStyle(fontSize: 22),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -509,7 +638,7 @@ class _TopBar extends StatelessWidget {
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(
-              '${room.players.length}/2',
+              '${room.players.length}/${room.meta.maxPlayers}',
               style: AppTextStyles.caption,
             ),
           ),
@@ -544,8 +673,10 @@ class _PlayerIndicators extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       color:   AppColors.surface,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      child: Wrap(
+        alignment: WrapAlignment.spaceEvenly,
+        spacing: 8,
+        runSpacing: 6,
         children: players.map((player) {
           final isActive = currentTurn == 'user_${player.userId}';
           final isMe     = player.userId == userId;
@@ -600,34 +731,177 @@ class _PlayerIndicators extends StatelessWidget {
   }
 }
 
-class _BottomControls extends StatelessWidget {
+class _BottomControls extends StatefulWidget {
   final int playerCount;
+  final int minPlayers;
+  final int maxPlayers;
+  final int? canStartAtMs;
   final bool isMyTurn;
   final String phase;
   final int? lastRoll;
+  final bool isStarting;
   final bool isRolling;
   final bool isMoving;
   final bool isSkipping;
   final bool hasValidMoves;
   final VoidCallback onRoll;
+  final VoidCallback onStartGame;
 
   const _BottomControls({
     required this.playerCount,
+    required this.minPlayers,
+    required this.maxPlayers,
+    required this.canStartAtMs,
     required this.isMyTurn,
     required this.phase,
     required this.lastRoll,
+    required this.isStarting,
     required this.isRolling,
     required this.isMoving,
     required this.isSkipping,
     required this.hasValidMoves,
     required this.onRoll,
+    required this.onStartGame,
   });
 
+  @override
+  State<_BottomControls> createState() => _BottomControlsState();
+}
+
+class _BottomControlsState extends State<_BottomControls>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _spinController;
+  final Random _rnd = Random();
+  int _animatedFace = 1;
+  Timer? _faceCycleTimer;
+
   bool get _canRoll =>
-      playerCount >= 2 && isMyTurn && phase == 'rolling' && !isRolling && !isSkipping;
+      widget.playerCount >= widget.minPlayers &&
+      widget.isMyTurn &&
+      widget.phase == 'rolling' &&
+      !widget.isRolling &&
+      !widget.isSkipping;
+
+  int get _remainingStartSeconds {
+    final targetMs = widget.canStartAtMs;
+    if (targetMs == null) return 0;
+    final diffMs = targetMs - DateTime.now().millisecondsSinceEpoch;
+    if (diffMs <= 0) return 0;
+    return (diffMs / 1000).ceil();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _spinController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 450),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _BottomControls oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (widget.isRolling && !oldWidget.isRolling) {
+      _startRollAnimation();
+    } else if (!widget.isRolling && oldWidget.isRolling) {
+      _stopRollAnimation();
+    } else if (widget.lastRoll != null &&
+        widget.lastRoll != oldWidget.lastRoll &&
+        !widget.isRolling) {
+      // Animate briefly for opponent rolls as well
+      _triggerQuickSpin();
+    }
+  }
+
+  void _startRollAnimation() {
+    _faceCycleTimer?.cancel();
+    _spinController.repeat();
+    _faceCycleTimer = Timer.periodic(const Duration(milliseconds: 80), (_) {
+      if (!mounted) return;
+      setState(() {
+        _animatedFace = _rnd.nextInt(6) + 1;
+      });
+    });
+  }
+
+  void _stopRollAnimation() {
+    _faceCycleTimer?.cancel();
+    _faceCycleTimer = null;
+    if (_spinController.isAnimating) {
+      _spinController.animateTo(1.0, duration: const Duration(milliseconds: 180));
+    }
+  }
+
+  void _triggerQuickSpin() {
+    _faceCycleTimer?.cancel();
+    _spinController.forward(from: 0.0);
+  }
+
+  @override
+  void dispose() {
+    _faceCycleTimer?.cancel();
+    _spinController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.phase == 'waiting') {
+      final hasMinPlayers = widget.playerCount >= widget.minPlayers;
+      final remaining = _remainingStartSeconds;
+      final canManualStart =
+          hasMinPlayers && widget.canStartAtMs != null && remaining == 0;
+
+      return Container(
+        padding: const EdgeInsets.all(16),
+        color: AppColors.surface,
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                !hasMinPlayers
+                    ? 'Waiting for players (${widget.playerCount}/${widget.maxPlayers})...'
+                    : remaining > 0
+                        ? 'Waiting for more players (${widget.playerCount}/${widget.maxPlayers}) — Start unlocks in ${remaining}s'
+                        : '${widget.playerCount}/${widget.maxPlayers} players ready! You can start now.',
+                style: AppTextStyles.bodySecondary,
+              ),
+            ),
+            if (hasMinPlayers) ...[
+              const SizedBox(width: 12),
+              ElevatedButton(
+                onPressed: (canManualStart && !widget.isStarting)
+                    ? widget.onStartGame
+                    : null,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor:
+                      canManualStart ? AppColors.primary : AppColors.card,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(120, 44),
+                ),
+                child: widget.isStarting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Text(remaining > 0 ? 'Start (${remaining}s)' : 'Start Game'),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    final displayRoll = widget.isRolling
+        ? _animatedFace
+        : widget.lastRoll;
+
     return Container(
       padding: const EdgeInsets.all(16),
       color:   AppColors.surface,
@@ -635,7 +909,7 @@ class _BottomControls extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           GestureDetector(
-            onTap: _canRoll ? onRoll : null,
+            onTap: _canRoll ? widget.onRoll : null,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 200),
               width:  72,
@@ -653,17 +927,26 @@ class _BottomControls extends StatelessWidget {
                 ]
                     : [],
               ),
-              child: (isRolling || isSkipping)
+              child: widget.isSkipping
                   ? const Center(
                 child: CircularProgressIndicator(
                   color:       Colors.white,
                   strokeWidth: 2,
                 ),
               )
-                  : Center(
-                child: Text(
-                  lastRoll != null ? _diceEmoji(lastRoll!) : '🎲',
-                  style: const TextStyle(fontSize: 36),
+                  : AnimatedBuilder(
+                animation: _spinController,
+                builder: (context, child) {
+                  return Transform.rotate(
+                    angle: _spinController.value * 2 * pi,
+                    child: child,
+                  );
+                },
+                child: Center(
+                  child: Text(
+                    displayRoll != null ? _diceEmoji(displayRoll) : '🎲',
+                    style: const TextStyle(fontSize: 36),
+                  ),
                 ),
               ),
             ),
@@ -686,20 +969,23 @@ class _BottomControls extends StatelessWidget {
 
   String _diceEmoji(int roll) {
     const emojis = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
-    return emojis[roll - 1];
+    return emojis[(roll - 1).clamp(0, 5)];
   }
 
   String _statusText() {
-    if (playerCount < 2 || phase == 'waiting') return 'Waiting for players...';
-    if (phase == 'finished') return 'Game over!';
-    if (!isMyTurn)           return 'Waiting for opponent...';
-    if (isSkipping)          return 'No valid moves — passing turn...';
-    if (phase == 'rolling')  return 'Your turn — tap dice to roll';
-    if (isMoving)            return 'Moving pawn...';
-    if (phase == 'moving' && !hasValidMoves) {
+    if (widget.playerCount < widget.minPlayers || widget.phase == 'waiting') {
+      return 'Waiting for players...';
+    }
+    if (widget.phase == 'finished') return 'Game over!';
+    if (!widget.isMyTurn)           return 'Waiting for opponent...';
+    if (widget.isRolling)           return 'Rolling dice...';
+    if (widget.isSkipping)          return 'No valid moves — passing turn...';
+    if (widget.phase == 'rolling')  return 'Your turn — tap dice to roll';
+    if (widget.isMoving)            return 'Moving pawn...';
+    if (widget.phase == 'moving' && !widget.hasValidMoves) {
       return 'No valid moves — passing turn...';
     }
-    if (phase == 'moving') return 'Tap a highlighted pawn to move';
+    if (widget.phase == 'moving') return 'Tap a highlighted pawn to move';
     return '';
   }
 }
