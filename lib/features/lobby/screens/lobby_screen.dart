@@ -28,7 +28,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     super.initState();
     // Refresh wallet balance when lobby loads
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(authProvider.notifier).refreshBalance();
+      ref.read(lobbyProvider.notifier).refreshBalance();
     });
   }
 
@@ -66,8 +66,8 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
   }
 
   Future<void> _joinTable(GameModel game) async {
-    final authState = ref.read(authProvider);
-    final userBalance = authState.user?.balance ?? 0;
+    final walletState = ref.read(walletProvider);
+    final userBalance = walletState.wallet?.balance ?? 0;
 
     if (game.stakeAmount > 0 && userBalance < game.stakeAmount) {
       await _showDepositDialog(game.stakeAmount, userBalance);
@@ -196,10 +196,12 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
   Widget build(BuildContext context) {
     final lobbyState = ref.watch(lobbyProvider);
     final authState  = ref.watch(authProvider);
+    final walletState = ref.watch(walletProvider);
 
-    ref.listen<WalletState>(walletProvider, (previous, next) {
-      if (next.wallet != null) {
-        ref.read(authProvider.notifier).refreshBalance();
+    // Refresh wallet balance when game table is joined or left (stake deducted/refunded)
+    ref.listen<LobbyState>(lobbyProvider, (previous, next) {
+      if (previous != next) {
+        ref.read(walletProvider.notifier).refreshBalance();
       }
     });
 
@@ -234,7 +236,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
-                  Formatters.currency(authState.user?.balance ?? 0),
+                  Formatters.currency(walletState.wallet?.balance ?? 0),
                   style: AppTextStyles.caption.copyWith(
                     color: AppColors.secondary,
                     fontWeight: FontWeight.bold,
@@ -258,7 +260,6 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
 
       body: Column(
         children: [
-
           // Stake filter chips
           Container(
             color:   AppColors.surface,
@@ -356,7 +357,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
                 : RefreshIndicator(
               color:     AppColors.primary,
               onRefresh: () async {
-                ref.read(authProvider.notifier).refreshBalance();
+                ref.read(walletProvider.notifier).refreshBalance();
                 await ref.read(lobbyProvider.notifier).loadTables();
               },
               child: ListView.builder(
@@ -441,6 +442,82 @@ class _TableCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isAlreadyIn = game.hasPlayer(currentUserId);
+    final hasForfeited = game.hasForfeited(currentUserId);
+
+    // If player forfeited, they should not see Rejoin/Leave options
+    if (hasForfeited) {
+      return Card(
+        margin: const EdgeInsets.only(bottom: 12),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(AppStrings.stake, style: AppTextStyles.caption),
+                      Text(
+                        Formatters.currency(game.stakeAmount),
+                        style: AppTextStyles.amount.copyWith(fontSize: 20),
+                      ),
+                    ],
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: AppColors.error.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppColors.error),
+                    ),
+                    child: Text(
+                      'Forfeited - Stake Lost',
+                      style: AppTextStyles.caption.copyWith(
+                        color: AppColors.error,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Divider(color: AppColors.surface),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Text(
+                    '${game.activePlayerCount}/${game.maxPlayers} players',
+                    style: AppTextStyles.caption,
+                  ),
+                  const SizedBox(width: 12),
+                  ...game.activePlayers.map((p) => Container(
+                    width:  16,
+                    height: 16,
+                    margin: const EdgeInsets.only(right: 4),
+                    decoration: BoxDecoration(
+                      color:  _colorFromString(p.color),
+                      shape:  BoxShape.circle,
+                    ),
+                  )),
+                  ...List.generate(game.maxPlayers - game.activePlayerCount, (_) => Container(
+                    width:  16,
+                    height: 16,
+                    margin: const EdgeInsets.only(right: 4),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: AppColors.textHint),
+                      shape:  BoxShape.circle,
+                    ),
+                  )),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -522,11 +599,11 @@ class _TableCard extends StatelessWidget {
             Row(
               children: [
                 Text(
-                  '${game.playerCount}/${game.maxPlayers} players',
+                  '${game.activePlayerCount}/${game.maxPlayers} players',
                   style: AppTextStyles.caption,
                 ),
                 const SizedBox(width: 12),
-                ...game.players.map((p) => Container(
+                ...game.activePlayers.map((p) => Container(
                   width:  16,
                   height: 16,
                   margin: const EdgeInsets.only(right: 4),
@@ -535,7 +612,7 @@ class _TableCard extends StatelessWidget {
                     shape:  BoxShape.circle,
                   ),
                 )),
-                ...List.generate(game.spotsLeft, (_) => Container(
+                ...List.generate(game.maxPlayers - game.activePlayerCount, (_) => Container(
                   width:  16,
                   height: 16,
                   margin: const EdgeInsets.only(right: 4),

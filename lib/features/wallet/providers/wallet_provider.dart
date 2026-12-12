@@ -74,6 +74,27 @@ class WalletNotifier extends StateNotifier<WalletState> {
     }
   }
 
+  Future<void> refreshBalance() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final wallet = await _repository.getBalance();
+      state = state.copyWith(
+        wallet:     wallet,
+        isLoading:  false,
+      );
+    } on NetworkException {
+      state = state.copyWith(
+        isLoading: false,
+        error:     'No internet connection.',
+      );
+    } on ServerException catch (e) {
+      state = state.copyWith(isLoading: false, error: e.message);
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: 'Something went wrong.');
+    }
+  }
+
   Future<bool> deposit({
     required String phone,
     required double amount,
@@ -90,14 +111,11 @@ class WalletNotifier extends StateNotifier<WalletState> {
     } on NetworkException {
       state = state.copyWith(
         isDepositing: false,
-        error:        'No internet connection.',
+        error:     'No internet connection.',
       );
       return false;
     } catch (e) {
-      state = state.copyWith(
-        isDepositing: false,
-        error:        'Something went wrong.',
-      );
+      state = state.copyWith(isDepositing: false, error: 'Something went wrong.');
       return false;
     }
   }
@@ -120,14 +138,11 @@ class WalletNotifier extends StateNotifier<WalletState> {
     } on NetworkException {
       state = state.copyWith(
         isWithdrawing: false,
-        error:         'No internet connection.',
+        error:     'No internet connection.',
       );
       return false;
     } catch (e) {
-      state = state.copyWith(
-        isWithdrawing: false,
-        error:         'Something went wrong.',
-      );
+      state = state.copyWith(isWithdrawing: false, error: 'Something went wrong.');
       return false;
     }
   }

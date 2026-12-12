@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/models/game_model.dart';
 import '../data/repositories/lobby_repository.dart';
+import '../../wallet/providers/wallet_provider.dart';
 import '../../../core/errors/exceptions.dart';
 
 final lobbyRepositoryProvider = Provider<LobbyRepository>((ref) {
@@ -50,8 +51,9 @@ class LobbyState {
 // Notifier
 class LobbyNotifier extends StateNotifier<LobbyState> {
   final LobbyRepository _repository;
+  final Ref _ref;
 
-  LobbyNotifier(this._repository) : super(const LobbyState()) {
+  LobbyNotifier(this._repository, this._ref) : super(const LobbyState()) {
     loadTables();
   }
 
@@ -127,8 +129,32 @@ class LobbyNotifier extends StateNotifier<LobbyState> {
       return false;
     }
   }
+
+  Future<bool> exitGame(int gameId) async {
+    state = state.copyWith(clearActionError: true);
+    try {
+      await _repository.exitGame(gameId);
+      await loadTables();
+      return true;
+    } on ServerException catch (e) {
+      state = state.copyWith(actionError: e.message);
+      return false;
+    } on NetworkException {
+      state = state.copyWith(actionError: 'No internet connection.');
+      return false;
+    } catch (e) {
+      state = state.copyWith(actionError: 'Something went wrong.');
+      return false;
+    }
+  }
+
+  Future<void> refreshBalance() async {
+    // Trigger wallet provider to refresh
+    // This will be called by the UI when needed
+    await _ref.read(walletProvider.notifier).refreshBalance();
+  }
 }
 
 final lobbyProvider = StateNotifierProvider<LobbyNotifier, LobbyState>((ref) {
-  return LobbyNotifier(ref.read(lobbyRepositoryProvider));
+  return LobbyNotifier(ref.read(lobbyRepositoryProvider), ref);
 });

@@ -35,6 +35,7 @@ class GameRoomPlayer {
   final String color;
   final bool isConnected;
   final bool isReady;
+  final String? status;
 
   const GameRoomPlayer({
     required this.userId,
@@ -42,6 +43,7 @@ class GameRoomPlayer {
     required this.color,
     required this.isConnected,
     required this.isReady,
+    this.status,
   });
 
   factory GameRoomPlayer.fromJson(Map<dynamic, dynamic> json) {
@@ -51,6 +53,7 @@ class GameRoomPlayer {
       color:       json['color']?.toString().trim().toLowerCase() ?? 'red',
       isConnected: json['is_connected'] as bool? ?? false,
       isReady:     json['is_ready'] as bool? ?? false,
+      status:      json['status']?.toString(),
     );
   }
 
@@ -63,6 +66,8 @@ class GameRoomPlayer {
       default:       return PlayerColor.red;
     }
   }
+
+  bool get isForfeited => status == 'forfeited';
 }
 
 class GameRoomState {

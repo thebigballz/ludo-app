@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../chat/screens/chat_screen.dart';
 import '../../chat/providers/chat_provider.dart';
 import '../providers/game_provider.dart';
+import '../../lobby/providers/lobby_provider.dart';
 import '../engine/ludo_game.dart';
 import '../engine/ludo_logic.dart';
 import '../data/models/game_room_model.dart';
@@ -96,22 +97,27 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   }
 
   Future<void> _handleExitGame() async {
-    final phase = ref.read(gameStateStreamProvider(widget.roomId)).value?.phase;
-    if (phase == 'finished' || phase == 'waiting') {
+    final room = ref.read(gameRoomStreamProvider(widget.roomId)).value;
+    final phase = room?.state.phase;
+    final gameId = room?.meta.gameId;
+
+    // For waiting or finished games, use normal leave (stake refunded)
+    if (phase == 'finished' || phase == 'waiting' || gameId == null) {
       if (mounted) {
         context.go('/lobby');
       }
       return;
     }
 
+    // For active games (rolling/moving), use exit endpoint with forfeit
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.card,
-        title: const Text('Leave Game?', style: AppTextStyles.heading3),
+        title: const Text('Forfeit Game?', style: AppTextStyles.heading3),
         content: const Text(
-          'Leaving an active game will count as a loss '
-              'and your stake will be forfeited.',
+          'Exiting now counts as a loss and you will forfeit your stake. '
+          'The game will continue without you.',
           style: AppTextStyles.bodySecondary,
         ),
         actions: [
@@ -122,15 +128,20 @@ class _GameScreenState extends ConsumerState<GameScreen> {
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.error),
-            child: const Text('Leave'),
+              backgroundColor: AppColors.error,
+            ),
+            child: const Text('Forfeit'),
           ),
         ],
       ),
     );
 
-    if ((confirmed ?? false) && mounted) {
-      context.go('/lobby');
+    if ((confirmed ?? false) && mounted && gameId != null) {
+      // Call exit API
+      final success = await ref.read(lobbyProvider.notifier).exitGame(gameId);
+      if (success && mounted) {
+        context.go('/lobby');
+      }
     }
   }
 

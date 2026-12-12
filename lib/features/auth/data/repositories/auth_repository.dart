@@ -106,7 +106,6 @@ class AuthRepository {
         email:     cachedUser.email,
         kycStatus: cachedUser.kycStatus,
         avatar:    cachedUser.avatar,
-        wallet:    response.data['wallet'],
       );
 
       await SecureStorage.saveUser(updatedUser.toJsonString());

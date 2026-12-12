@@ -115,13 +115,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
-  Future<void> refreshBalance() async {
-    final updatedUser = await _repository.refreshUser();
-    if (updatedUser != null) {
-      state = state.copyWith(user: updatedUser);
-    }
-  }
-
   Future<bool> register({
     required String name,
     required String phone,

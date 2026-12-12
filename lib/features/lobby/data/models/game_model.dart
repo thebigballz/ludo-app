@@ -2,11 +2,13 @@ class GamePlayerModel {
   final int userId;
   final String color;
   final String? result;
+  final String? status;
 
   const GamePlayerModel({
     required this.userId,
     required this.color,
     this.result,
+    this.status,
   });
 
   factory GamePlayerModel.fromJson(Map<String, dynamic> json) {
@@ -14,6 +16,7 @@ class GamePlayerModel {
       userId: (json['user_id'] as num?)?.toInt() ?? 0,
       color:  json['color']?.toString().trim().toLowerCase() ?? 'red',
       result: json['result']?.toString(),
+      status: json['status']?.toString(),
     );
   }
 }
@@ -70,7 +73,18 @@ class GameModel {
   int get spotsLeft   => (maxPlayers - playerCount).clamp(0, maxPlayers);
   bool get isFull     => playerCount >= maxPlayers;
   bool get isWaiting  => status == 'waiting';
+
+  // Only consider active players (not forfeited)
+  List<GamePlayerModel> get activePlayers =>
+      players.where((p) => p.status != 'forfeited').toList();
+
+  int get activePlayerCount => activePlayers.length;
+
   bool hasPlayer(int userId) {
-    return players.any((p) => p.userId == userId);
+    return activePlayers.any((p) => p.userId == userId);
+  }
+
+  bool hasForfeited(int userId) {
+    return players.any((p) => p.userId == userId && p.status == 'forfeited');
   }
 }

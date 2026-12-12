@@ -16,6 +16,7 @@ class Endpoints {
   static const String gameResult  = '/games/result';
   static const String leaderboard = '/leaderboard';
   static String leaveGame(int gameId) => '/games/$gameId/leave';
+  static String exitGame(int gameId)  => '/games/$gameId/exit';
   static String startGame(int gameId) => '/games/$gameId/start';
   static String rollDice(int gameId)  => '/games/$gameId/roll';
   static String movePawn(int gameId)  => '/games/$gameId/move';

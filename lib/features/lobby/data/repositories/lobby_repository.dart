@@ -51,5 +51,13 @@ class LobbyRepository {
       ApiClient.handleError(e);
     }
   }
+
+  Future<void> exitGame(int gameId) async {
+    try {
+      await _dio.post(Endpoints.exitGame(gameId));
+    } on DioException catch (e) {
+      ApiClient.handleError(e);
+    }
+  }
 }
 
