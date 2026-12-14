@@ -553,16 +553,18 @@ class _TableCard extends StatelessWidget {
                         ),
                         child: const Text('Rejoin'),
                       ),
-                      const SizedBox(width: 8),
-                      // Leave button
-                      ElevatedButton(
-                        onPressed: isJoining ? null : onLeave,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.error,
-                          minimumSize:     const Size(70, 40),
+                      if (game.isWaiting) ...[
+                        const SizedBox(width: 8),
+                        // Leave button (refund stake — only for waiting tables)
+                        ElevatedButton(
+                          onPressed: isJoining ? null : onLeave,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.error,
+                            minimumSize:     const Size(70, 40),
+                          ),
+                          child: const Text('Leave'),
                         ),
-                        child: const Text('Leave'),
-                      ),
+                      ],
                     ] else
                       ElevatedButton(
                         onPressed: game.isFull || isJoining ? null : onJoin,

@@ -30,7 +30,7 @@ class GameEventTicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final potAmount = room.meta.stakeAmount * (players.isEmpty ? 2 : players.length);
+    final potAmount = room.meta.netPrizePot(players.length);
 
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),

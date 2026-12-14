@@ -98,18 +98,27 @@ class _GameScreenState extends ConsumerState<GameScreen> {
 
   Future<void> _handleExitGame() async {
     final room = ref.read(gameRoomStreamProvider(widget.roomId)).value;
-    final phase = room?.state.phase;
+    final gameStatus = room?.meta.status ?? 'waiting';
+    final phase = room?.state.phase ?? 'waiting';
     final gameId = room?.meta.gameId;
 
-    // For waiting or finished games, use normal leave (stake refunded)
-    if (phase == 'finished' || phase == 'waiting' || gameId == null) {
-      if (mounted) {
-        context.go('/lobby');
-      }
+    // For finished games, simply return to lobby
+    if (gameStatus == 'finished' || phase == 'finished') {
+      if (mounted) context.go('/lobby');
       return;
     }
 
-    // For active games (rolling/moving), use exit endpoint with forfeit
+    // For waiting games, user can leave table (stake refunded)
+    if (gameStatus == 'waiting' || phase == 'waiting') {
+      if (mounted && gameId != null && gameId > 0) {
+        await ref.read(lobbyProvider.notifier).leaveTable(gameId);
+      }
+      if (mounted) context.go('/lobby');
+      return;
+    }
+
+    // For active games (status == 'active' or phase == 'rolling' / 'moving'),
+    // user MUST be prompted with the Forfeit warning dialog.
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -136,10 +145,21 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       ),
     );
 
-    if ((confirmed ?? false) && mounted && gameId != null) {
-      // Call exit API
-      final success = await ref.read(lobbyProvider.notifier).exitGame(gameId);
-      if (success && mounted) {
+    if ((confirmed ?? false) && mounted) {
+      final effectiveGameId = (gameId != null && gameId > 0)
+          ? gameId
+          : await ref.read(gameRepositoryProvider).getGameId(widget.roomId);
+
+      if (effectiveGameId != null && effectiveGameId > 0) {
+        final success = await ref.read(lobbyProvider.notifier).exitGame(effectiveGameId);
+        if (!success && mounted) {
+          final error = ref.read(lobbyProvider).actionError;
+          AppSnackbar.error(context, error ?? 'Failed to forfeit game.');
+          return;
+        }
+      }
+
+      if (mounted) {
         context.go('/lobby');
       }
     }

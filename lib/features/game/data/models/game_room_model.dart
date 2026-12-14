@@ -1,9 +1,29 @@
 import '../../engine/ludo_logic.dart';
 
+int _parseInt(dynamic val, int defaultVal) {
+  if (val == null) return defaultVal;
+  if (val is num) return val.toInt();
+  return int.tryParse(val.toString()) ?? defaultVal;
+}
+
+double _parseDouble(dynamic val, double defaultVal) {
+  if (val == null) return defaultVal;
+  if (val is num) return val.toDouble();
+  return double.tryParse(val.toString()) ?? defaultVal;
+}
+
+int? _parseNullableInt(dynamic val) {
+  if (val == null) return null;
+  if (val is num) return val.toInt();
+  return int.tryParse(val.toString());
+}
+
 class GameRoomMeta {
   final int gameId;
   final String status;
   final double stakeAmount;
+  final double platformFeePercent;
+  final double? platformFee;
   final int minPlayers;
   final int maxPlayers;
   final int? canStartAtMs;
@@ -12,6 +32,8 @@ class GameRoomMeta {
     required this.gameId,
     required this.status,
     required this.stakeAmount,
+    this.platformFeePercent = 18.0,
+    this.platformFee,
     this.minPlayers = 2,
     this.maxPlayers = 4,
     this.canStartAtMs,
@@ -19,13 +41,23 @@ class GameRoomMeta {
 
   factory GameRoomMeta.fromJson(Map<dynamic, dynamic> json) {
     return GameRoomMeta(
-      gameId:       (json['game_id'] as num?)?.toInt() ?? 0,
-      status:       json['status']?.toString() ?? 'waiting',
-      stakeAmount:  (json['stake_amount'] as num?)?.toDouble() ?? 0.0,
-      minPlayers:   (json['min_players'] as num?)?.toInt() ?? 2,
-      maxPlayers:   (json['max_players'] as num?)?.toInt() ?? 4,
-      canStartAtMs: (json['can_start_at'] as num?)?.toInt(),
+      gameId:             _parseInt(json['game_id'], 0),
+      status:             json['status']?.toString() ?? 'waiting',
+      stakeAmount:        _parseDouble(json['stake_amount'], 0.0),
+      platformFeePercent: _parseDouble(json['platform_fee_percent'], 18.0),
+      platformFee:        json['platform_fee'] != null ? _parseDouble(json['platform_fee'], 0.0) : null,
+      minPlayers:         _parseInt(json['min_players'], 2),
+      maxPlayers:         _parseInt(json['max_players'], 4),
+      canStartAtMs:       _parseNullableInt(json['can_start_at']),
     );
+  }
+
+  /// Calculates net prize pot: (stakeAmount * playerCount) - platformFee
+  double netPrizePot(int playerCount) {
+    final count = playerCount > 0 ? playerCount : minPlayers;
+    final totalStakes = stakeAmount * count;
+    final fee = platformFee ?? (totalStakes * (platformFeePercent / 100));
+    return (totalStakes - fee).clamp(0.0, double.infinity);
   }
 }
 
@@ -48,7 +80,7 @@ class GameRoomPlayer {
 
   factory GameRoomPlayer.fromJson(Map<dynamic, dynamic> json) {
     return GameRoomPlayer(
-      userId:      (json['user_id'] as num?)?.toInt() ?? 0,
+      userId:      _parseInt(json['user_id'], 0),
       name:        json['name']?.toString() ?? 'Player',
       color:       json['color']?.toString().trim().toLowerCase() ?? 'red',
       isConnected: json['is_connected'] as bool? ?? false,
@@ -88,8 +120,8 @@ class GameRoomState {
   factory GameRoomState.fromJson(Map<dynamic, dynamic> json) {
     return GameRoomState(
       currentTurn: json['current_turn']?.toString(),
-      turnNumber:  (json['turn_number'] as num?)?.toInt() ?? 0,
-      diceRoll:    (json['dice_roll'] as num?)?.toInt(),
+      turnNumber:  _parseInt(json['turn_number'], 0),
+      diceRoll:    _parseNullableInt(json['dice_roll']),
       phase:       json['phase']?.toString() ?? 'waiting',
       winner:      json['winner']?.toString(),
     );
@@ -109,10 +141,10 @@ class PawnPositions {
     }
     return PawnPositions(
       positions: {
-        'p1': (json['p1'] as num?)?.toInt() ?? -1,
-        'p2': (json['p2'] as num?)?.toInt() ?? -1,
-        'p3': (json['p3'] as num?)?.toInt() ?? -1,
-        'p4': (json['p4'] as num?)?.toInt() ?? -1,
+        'p1': _parseInt(json['p1'], -1),
+        'p2': _parseInt(json['p2'], -1),
+        'p3': _parseInt(json['p3'], -1),
+        'p4': _parseInt(json['p4'], -1),
       },
     );
   }
