@@ -437,6 +437,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                         minPlayers:   room.meta.minPlayers,
                         maxPlayers:   room.meta.maxPlayers,
                         canStartAtMs: room.meta.canStartAtMs,
+                        gameId:       room.meta.gameId,
                         isMyTurn:     isMyTurn,
                         phase:        phase,
                         lastRoll:     diceRoll ?? gameActions.lastRoll,
@@ -776,6 +777,7 @@ class _BottomControls extends StatefulWidget {
   final int minPlayers;
   final int maxPlayers;
   final int? canStartAtMs;
+  final int? gameId;
   final bool isMyTurn;
   final String phase;
   final int? lastRoll;
@@ -792,6 +794,7 @@ class _BottomControls extends StatefulWidget {
     required this.minPlayers,
     required this.maxPlayers,
     required this.canStartAtMs,
+    required this.gameId,
     required this.isMyTurn,
     required this.phase,
     required this.lastRoll,
@@ -892,7 +895,7 @@ class _BottomControlsState extends State<_BottomControls>
       final hasMinPlayers = widget.playerCount >= widget.minPlayers;
       final remaining = _remainingStartSeconds;
       final canStartAtMs = widget.canStartAtMs;
-      final gameId = room?.meta.gameId;
+      final gameId = widget.gameId;
       final hasValidGameId = gameId != null && gameId > 0;
       final timerExpired = canStartAtMs != null && canStartAtMs <= DateTime.now().millisecondsSinceEpoch;
 
