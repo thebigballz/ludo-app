@@ -52,6 +52,15 @@ class _GameScreenState extends ConsumerState<GameScreen> {
         setState(() {});
       }
     });
+
+    // Initial check for immediate enable/disable when game loads
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final room = ref.read(gameRoomStreamProvider(widget.roomId)).value;
+      if (room?.meta.gameId == 0 || room?.meta.gameId == null) {
+        setState(() {});
+      }
+    });
   }
 
   @override
@@ -882,8 +891,10 @@ class _BottomControlsState extends State<_BottomControls>
     if (widget.phase == 'waiting') {
       final hasMinPlayers = widget.playerCount >= widget.minPlayers;
       final remaining = _remainingStartSeconds;
-      final canManualStart =
-          hasMinPlayers && widget.canStartAtMs != null && remaining == 0;
+      final canStartAtMs = widget.canStartAtMs;
+      final gameId = room?.meta.gameId;
+      final hasValidGameId = gameId != null && gameId > 0;
+      final timerExpired = canStartAtMs != null && canStartAtMs <= DateTime.now().millisecondsSinceEpoch;
 
       return Container(
         padding: const EdgeInsets.all(16),
@@ -900,15 +911,15 @@ class _BottomControlsState extends State<_BottomControls>
                 style: AppTextStyles.bodySecondary,
               ),
             ),
-            if (hasMinPlayers) ...[
+            if (hasMinPlayers && timerExpired) ...[
               const SizedBox(width: 12),
               ElevatedButton(
-                onPressed: (canManualStart && !widget.isStarting)
+                onPressed: hasValidGameId && !widget.isStarting
                     ? widget.onStartGame
                     : null,
                 style: ElevatedButton.styleFrom(
                   backgroundColor:
-                      canManualStart ? AppColors.primary : AppColors.card,
+                      hasValidGameId ? AppColors.primary : AppColors.card,
                   foregroundColor: Colors.white,
                   minimumSize: const Size(120, 44),
                 ),
@@ -921,7 +932,7 @@ class _BottomControlsState extends State<_BottomControls>
                           color: Colors.white,
                         ),
                       )
-                    : Text(remaining > 0 ? 'Start (${remaining}s)' : 'Start Game'),
+                    : Text(timerExpired ? 'Start Game' : 'Start (${remaining}s)'),
               ),
             ],
           ],

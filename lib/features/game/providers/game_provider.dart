@@ -97,7 +97,18 @@ class GameNotifier extends StateNotifier<GameActionState> {
       return roomFromStream.meta.gameId;
     }
 
-    return await _repository.getGameId(_roomId);
+    // Try to fetch from repository as fallback
+    final gameId = await _repository.getGameId(_roomId);
+    if (gameId != null && gameId > 0) {
+      debugPrint('GameId fetched from repository: $gameId');
+      return gameId;
+    }
+
+    // If we get here, gameId is 0 or null - log for debugging
+    debugPrint('GameId lookup failed for room $_roomId');
+    debugPrint('Room stream value: ${_ref.read(gameRoomStreamProvider(_roomId)).value?.meta.gameId}');
+    debugPrint('Repository result: $gameId');
+    return null;
   }
 
   Future<void> startGame([int? providedGameId]) async {
@@ -107,7 +118,7 @@ class GameNotifier extends StateNotifier<GameActionState> {
     try {
       final gameId = await _gameId(providedGameId);
       if (gameId == null) {
-        throw StateError('Game ID is unavailable.');
+        throw StateError('Game ID is still being initialized. Please wait a moment and try again.');
       }
 
       await _repository.startGame(gameId);
