@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import '../providers/leaderboard_provider.dart';
 import '../data/models/leaderboard_model.dart';
 import '../../auth/providers/auth_provider.dart';
@@ -84,6 +85,38 @@ class LeaderboardScreen extends ConsumerWidget {
             );
           },
         ),
+      ),
+
+      // Bottom nav
+      bottomNavigationBar: BottomNavigationBar(
+        backgroundColor:     AppColors.surface,
+        selectedItemColor:   AppColors.primary,
+        unselectedItemColor: AppColors.textHint,
+        currentIndex: 2,
+        type: BottomNavigationBarType.fixed,
+        items: const [
+          BottomNavigationBarItem(
+            icon:  Icon(Icons.table_chart),
+            label: 'Lobby',
+          ),
+          BottomNavigationBarItem(
+            icon:  Icon(Icons.account_balance_wallet),
+            label: 'Wallet',
+          ),
+          BottomNavigationBarItem(
+            icon:  Icon(Icons.leaderboard),
+            label: 'Leaderboard',
+          ),
+          BottomNavigationBarItem(
+            icon:  Icon(Icons.person),
+            label: 'Profile',
+          ),
+        ],
+        onTap: (index) {
+          if (index == 0) context.go('/lobby');
+          if (index == 1) context.push('/wallet');
+          if (index == 3) context.push('/profile');
+        },
       ),
     );
   }

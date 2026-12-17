@@ -9,7 +9,7 @@ class AppStrings {
   static const String password       = 'Password';
   static const String confirmPassword = 'Confirm Password';
   static const String name           = 'Full Name';
-  static const String phoneHint      = '2547XXXXXXXX';
+  static const String phoneHint      = '07XXXXXXXX or 2547XXXXXXXX';
 
   // Wallet
   static const String wallet       = 'Wallet';

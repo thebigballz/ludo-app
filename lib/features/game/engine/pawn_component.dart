@@ -64,6 +64,10 @@ class PawnComponent extends CircleComponent with TapCallbacks {
   }
 
   void setHighlighted(bool highlighted) {
+    if (pawn.isFinished || pawn.position >= 57) {
+      _isHighlighted = false;
+      return;
+    }
     _isHighlighted = highlighted;
   }
 

@@ -3,6 +3,8 @@ class Endpoints {
   static const String register = '/auth/register';
   static const String login    = '/auth/login';
   static const String logout   = '/auth/logout';
+  static const String me       = '/auth/me';
+  static const String kyc      = '/auth/kyc';
 
   // Wallet
   static const String walletBalance      = '/wallet';

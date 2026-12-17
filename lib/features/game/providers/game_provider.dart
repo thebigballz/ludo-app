@@ -4,6 +4,7 @@ import '../data/models/game_room_model.dart';
 import '../data/repositories/game_repository.dart';
 import '../engine/ludo_logic.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../profile/providers/settings_provider.dart';
 import '../../../core/errors/exceptions.dart';
 import '../../../core/services/audio_service.dart';
 
@@ -83,6 +84,7 @@ class GameNotifier extends StateNotifier<GameActionState> {
 
   Future<void>? _activeRollFuture;
   String? _lastSkippedTurnKey;
+  String? _lastAutoMovedTurnKey;
 
   GameNotifier(this._repository, this._userId, this._roomId, this._ref)
       : super(const GameActionState());
@@ -141,7 +143,11 @@ class GameNotifier extends StateNotifier<GameActionState> {
     }
 
     state = state.copyWith(isRolling: true, clearError: true);
-    LudoAudio.diceRoll();
+    final settings = _ref.read(settingsProvider);
+    LudoAudio.diceRoll(
+      soundEnabled: settings.isSoundEnabled,
+      hapticsEnabled: settings.isHapticsEnabled,
+    );
 
     final future = _performRoll(providedGameId);
     _activeRollFuture = future;
@@ -215,6 +221,32 @@ class GameNotifier extends StateNotifier<GameActionState> {
         state = state.copyWith(isSkipping: false);
       }
     }
+  }
+
+  Future<void> autoMoveSinglePawnIfNeeded({
+    required Pawn pawn,
+    required int turnNumber,
+    required int diceRoll,
+    required List<LudoPlayer> players,
+    int? providedGameId,
+  }) async {
+    final turnKey = '$turnNumber:$diceRoll:${pawn.id}';
+    if (_lastAutoMovedTurnKey == turnKey || state.isMoving || state.isRolling || state.isSkipping) {
+      return;
+    }
+
+    _lastAutoMovedTurnKey = turnKey;
+
+    // Brief 400ms pause so players can see the dice roll before auto-moving
+    await Future.delayed(const Duration(milliseconds: 400));
+    if (!mounted) return;
+
+    await movePawn(
+      pawn,
+      diceRoll,
+      players,
+      providedGameId: providedGameId,
+    );
   }
 
   Future<void> movePawn(

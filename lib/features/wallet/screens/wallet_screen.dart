@@ -8,6 +8,7 @@ import '../../../core/constants/app_strings.dart';
 import '../../../shared/theme/text_styles.dart';
 import '../../../shared/widgets/app_snackbar.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/validators.dart';
 
 class WalletScreen extends ConsumerStatefulWidget {
   const WalletScreen({super.key});
@@ -197,6 +198,38 @@ class _WalletScreenState extends ConsumerState<WalletScreen> {
           ),
         ),
       ),
+
+      // Bottom nav
+      bottomNavigationBar: BottomNavigationBar(
+        backgroundColor:     AppColors.surface,
+        selectedItemColor:   AppColors.primary,
+        unselectedItemColor: AppColors.textHint,
+        currentIndex: 1,
+        type: BottomNavigationBarType.fixed,
+        items: const [
+          BottomNavigationBarItem(
+            icon:  Icon(Icons.table_chart),
+            label: 'Lobby',
+          ),
+          BottomNavigationBarItem(
+            icon:  Icon(Icons.account_balance_wallet),
+            label: 'Wallet',
+          ),
+          BottomNavigationBarItem(
+            icon:  Icon(Icons.leaderboard),
+            label: 'Leaderboard',
+          ),
+          BottomNavigationBarItem(
+            icon:  Icon(Icons.person),
+            label: 'Profile',
+          ),
+        ],
+        onTap: (index) {
+          if (index == 0) context.go('/lobby');
+          if (index == 2) context.push('/leaderboard');
+          if (index == 3) context.push('/profile');
+        },
+      ),
     );
   }
 
@@ -229,7 +262,7 @@ class _WalletScreenState extends ConsumerState<WalletScreen> {
               keyboardType: TextInputType.phone,
               decoration: const InputDecoration(
                 labelText: 'MPESA Phone',
-                hintText:  '2547XXXXXXXX',
+                hintText:  '07XXXXXXXX or 2547XXXXXXXX',
                 prefixIcon: Icon(Icons.phone),
               ),
             ),
@@ -259,7 +292,7 @@ class _WalletScreenState extends ConsumerState<WalletScreen> {
                     final success = await ref
                         .read(walletProvider.notifier)
                         .withdraw(
-                      phone:  phoneController.text.trim(),
+                      phone:  Validators.normalizePhone(phoneController.text),
                       amount: amount,
                     );
 

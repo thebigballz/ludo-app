@@ -1,8 +1,21 @@
 class Validators {
+  static String normalizePhone(String input) {
+    var digits = input.trim().replaceAll(' ', '').replaceAll('-', '').replaceAll('+', '');
+    if (digits.startsWith('0') && digits.length == 10) {
+      return '254${digits.substring(1)}';
+    }
+    if ((digits.startsWith('7') || digits.startsWith('1')) && digits.length == 9) {
+      return '254$digits';
+    }
+    return digits;
+  }
+
   static String? phone(String? value) {
-    if (value == null || value.isEmpty) return 'Phone is required';
-    if (!RegExp(r'^254[0-9]{9}$').hasMatch(value)) {
-      return 'Format: 2547XXXXXXXX';
+    if (value == null || value.trim().isEmpty) return 'Phone is required';
+    final normalized = normalizePhone(value);
+    final pattern = RegExp(r'^254[17][0-9]{8}$');
+    if (!pattern.hasMatch(normalized)) {
+      return 'Format: 07XXXXXXXX or 2547XXXXXXXX';
     }
     return null;
   }

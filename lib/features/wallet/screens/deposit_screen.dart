@@ -38,7 +38,7 @@ class _DepositScreenState extends ConsumerState<DepositScreen> {
     if (amount == null) return;
 
     final success = await ref.read(walletProvider.notifier).deposit(
-      phone:  _phoneController.text.trim(),
+      phone:  Validators.normalizePhone(_phoneController.text),
       amount: amount,
     );
 

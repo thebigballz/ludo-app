@@ -19,8 +19,8 @@ class Pawn {
   });
 
   bool get isHome     => state == PawnState.home;
-  bool get isActive   => state == PawnState.active;
-  bool get isFinished => state == PawnState.finished;
+  bool get isActive   => state == PawnState.active && position < 57;
+  bool get isFinished => state == PawnState.finished || position >= 57;
 }
 
 class LudoPlayer {
@@ -103,7 +103,7 @@ class LudoLogic {
     final List<Pawn> moves = [];
 
     for (final pawn in player.pawns) {
-      if (pawn.isFinished) continue;
+      if (pawn.isFinished || pawn.position >= finishedPosition) continue;
 
       if (pawn.isHome) {
         // Only a 6 lets a pawn leave home.

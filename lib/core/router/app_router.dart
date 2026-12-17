@@ -9,6 +9,7 @@ import '../../features/wallet/screens/deposit_screen.dart';
 import '../../features/lobby/screens/lobby_screen.dart';
 import '../../features/game/screens/game_screen.dart';
 import '../../features/leaderboard/screens/leaderboard_screen.dart';
+import '../../features/profile/screens/profile_screen.dart';
 
 class AuthRouterNotifier extends ChangeNotifier {
   final Ref _ref;
@@ -81,6 +82,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path:    '/leaderboard',
         builder: (context, state) => const LeaderboardScreen(),
+      ),
+      GoRoute(
+        path:    '/profile',
+        builder: (context, state) => const ProfileScreen(),
       ),
     ],
   );

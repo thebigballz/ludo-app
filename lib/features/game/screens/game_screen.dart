@@ -270,10 +270,20 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       final me      = _playerForUser(players, userId);
       if (me == null) return;
 
-      if (LudoLogic.validMoves(me, nextState.diceRoll!).isEmpty) {
+      final validPawns = LudoLogic.validMoves(me, nextState.diceRoll!);
+
+      if (validPawns.isEmpty) {
         ref.read(gameProvider(roomId).notifier).skipTurnIfNeeded(
           turnNumber: nextState.turnNumber,
           diceRoll: nextState.diceRoll!,
+          providedGameId: room.meta.gameId,
+        );
+      } else if (validPawns.length == 1) {
+        ref.read(gameProvider(roomId).notifier).autoMoveSinglePawnIfNeeded(
+          pawn: validPawns.first,
+          turnNumber: nextState.turnNumber,
+          diceRoll: nextState.diceRoll!,
+          players: players,
           providedGameId: room.meta.gameId,
         );
       }

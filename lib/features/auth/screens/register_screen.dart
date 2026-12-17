@@ -40,7 +40,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
 
     final success = await ref.read(authProvider.notifier).register(
       name:                 _nameController.text.trim(),
-      phone:                _phoneController.text.trim(),
+      phone:                Validators.normalizePhone(_phoneController.text),
       password:             _passwordController.text,
       passwordConfirmation: _confirmPasswordController.text,
     );

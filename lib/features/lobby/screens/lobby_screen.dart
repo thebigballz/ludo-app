@@ -26,9 +26,10 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
   @override
   void initState() {
     super.initState();
-    // Refresh wallet balance when lobby loads
+    // Refresh wallet balance and tables when lobby loads
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(lobbyProvider.notifier).refreshBalance();
+      ref.read(lobbyProvider.notifier).loadTables();
     });
   }
 
@@ -388,6 +389,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
         selectedItemColor:   AppColors.primary,
         unselectedItemColor: AppColors.textHint,
         currentIndex: 0,
+        type: BottomNavigationBarType.fixed,
         items: const [
           BottomNavigationBarItem(
             icon:  Icon(Icons.table_chart),
@@ -401,10 +403,15 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
             icon:  Icon(Icons.leaderboard),
             label: 'Leaderboard',
           ),
+          BottomNavigationBarItem(
+            icon:  Icon(Icons.person),
+            label: 'Profile',
+          ),
         ],
         onTap: (index) {
           if (index == 1) context.push('/wallet');
           if (index == 2) context.push('/leaderboard');
+          if (index == 3) context.push('/profile');
         },
       ),
     );

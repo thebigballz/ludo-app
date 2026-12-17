@@ -154,6 +154,34 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  Future<void> refreshUser() async {
+    final updatedUser = await _repository.refreshUser();
+    if (updatedUser != null) {
+      state = state.copyWith(user: updatedUser);
+    }
+  }
+
+  Future<bool> submitKyc({
+    required String idNumber,
+    required String fullName,
+  }) async {
+    state = state.copyWith(isLoading: true, error: null);
+    try {
+      final updatedUser = await _repository.submitKyc(
+        idNumber: idNumber,
+        fullName: fullName,
+      );
+      state = state.copyWith(user: updatedUser, isLoading: false);
+      return true;
+    } on ServerException catch (e) {
+      state = state.copyWith(isLoading: false, error: e.message);
+      return false;
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: 'Failed to submit KYC.');
+      return false;
+    }
+  }
+
   Future<void> logout() async {
     await _repository.logout();
     await FirebaseAuthService.signOut();

@@ -34,7 +34,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     if (!_formKey.currentState!.validate()) return;
 
     final success = await ref.read(authProvider.notifier).login(
-      phone:    _phoneController.text.trim(),
+      phone:    Validators.normalizePhone(_phoneController.text),
       password: _passwordController.text,
     );
 

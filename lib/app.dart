@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/router/app_router.dart';
+import 'features/profile/providers/settings_provider.dart';
 import 'shared/theme/app_theme.dart';
 
 class LudoApp extends ConsumerWidget {
@@ -8,13 +9,16 @@ class LudoApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final router = ref.watch(appRouterProvider);
+    final router   = ref.watch(appRouterProvider);
+    final settings = ref.watch(settingsProvider);
 
     return MaterialApp.router(
-      title:            'Ludo',
+      title:                      'Ludo',
       debugShowCheckedModeBanner: false,
-      theme:            AppTheme.dark,
-      routerConfig:     router,
+      theme:                      AppTheme.light,
+      darkTheme:                  AppTheme.dark,
+      themeMode:                  settings.themeMode,
+      routerConfig:               router,
     );
   }
 }

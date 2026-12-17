@@ -94,24 +94,35 @@ class AuthRepository {
 
   Future<UserModel?> refreshUser() async {
     try {
-      final response = await _dio.get(Endpoints.walletBalance);
-      final cachedUser = await getCachedUser();
-      if (cachedUser == null) return null;
+      final response = await _dio.get(Endpoints.me);
+      if (response.data['user'] != null) {
+        final updatedUser = UserModel.fromJson(response.data['user']);
+        await SecureStorage.saveUser(updatedUser.toJsonString());
+        return updatedUser;
+      }
+    } catch (_) {}
 
-      // Merge fresh wallet data into cached user
-      final updatedUser = UserModel(
-        id:        cachedUser.id,
-        name:      cachedUser.name,
-        phone:     cachedUser.phone,
-        email:     cachedUser.email,
-        kycStatus: cachedUser.kycStatus,
-        avatar:    cachedUser.avatar,
+    return getCachedUser();
+  }
+
+  Future<UserModel> submitKyc({
+    required String idNumber,
+    required String fullName,
+  }) async {
+    try {
+      final response = await _dio.post(
+        Endpoints.kyc,
+        data: {
+          'id_number': idNumber,
+          'full_name': fullName,
+        },
       );
 
-      await SecureStorage.saveUser(updatedUser.toJsonString());
-      return updatedUser;
-    } catch (e) {
-      return null;
+      final user = UserModel.fromJson(response.data['user']);
+      await SecureStorage.saveUser(user.toJsonString());
+      return user;
+    } on DioException catch (e) {
+      ApiClient.handleError(e);
     }
   }
 }

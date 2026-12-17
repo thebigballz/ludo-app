@@ -1,6 +1,5 @@
 import 'package:dio/dio.dart';
 import '../constants/app_config.dart';
-import '../constants/app_strings.dart';
 import '../errors/exceptions.dart';
 import 'api_interceptor.dart';
 
@@ -29,24 +28,24 @@ class ApiClient {
 
   static Never handleError(DioException e) {
     final statusCode = e.response?.statusCode;
-    String message = AppStrings.error;
+    String? jsonMessage;
 
     if (e.response?.data is Map) {
       final data = e.response?.data as Map;
       if (data['message'] != null && data['message'].toString().isNotEmpty) {
-        message = data['message'].toString();
+        jsonMessage = data['message'].toString();
       } else if (data['errors'] != null && data['errors'] is Map) {
         final errors = data['errors'] as Map;
         if (errors.values.isNotEmpty && errors.values.first is List) {
           final firstList = errors.values.first as List;
           if (firstList.isNotEmpty) {
-            message = firstList.first.toString();
+            jsonMessage = firstList.first.toString();
           }
         }
       }
-    } else if (e.message != null && e.message!.isNotEmpty) {
-      message = e.message!;
     }
+
+    const defaultServerMsg = 'Unable to reach server. Please try again in a few minutes.';
 
     switch (e.type) {
       case DioExceptionType.connectionTimeout:
@@ -56,10 +55,10 @@ class ApiClient {
 
       case DioExceptionType.badResponse:
         if (statusCode == 401) throw const UnauthorizedException();
-        throw ServerException(message: message, statusCode: statusCode);
+        throw ServerException(message: jsonMessage ?? defaultServerMsg, statusCode: statusCode);
 
       default:
-        throw ServerException(message: message, statusCode: statusCode);
+        throw ServerException(message: jsonMessage ?? defaultServerMsg, statusCode: statusCode);
     }
   }
 }
