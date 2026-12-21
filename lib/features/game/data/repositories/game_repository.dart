@@ -118,10 +118,15 @@ class GameRepository {
     }
   }
 
-  /// Ask the Laravel API to advance the turn when no legal pawn move exists.
-  Future<void> skipTurn(int gameId) async {
+  /// Ask the Laravel API to advance the turn when no legal pawn move exists or timeout occurred.
+  Future<void> skipTurn(int gameId, {bool forceTimeout = false}) async {
     try {
-      await _dio.post(Endpoints.skipTurn(gameId));
+      await _dio.post(
+        Endpoints.skipTurn(gameId),
+        data: {
+          if (forceTimeout) 'force_timeout': true,
+        },
+      );
     } on DioException catch (e) {
       ApiClient.handleError(e);
     }

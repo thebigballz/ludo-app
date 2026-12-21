@@ -64,11 +64,15 @@ class PawnComponent extends CircleComponent with TapCallbacks {
   }
 
   void setHighlighted(bool highlighted) {
-    if (pawn.isFinished || pawn.position >= 57) {
+    if (pawn.isFinished || pawn.position >= 56) {
       _isHighlighted = false;
+      if (!_isMoving) priority = 1;
       return;
     }
     _isHighlighted = highlighted;
+    if (!_isMoving) {
+      priority = highlighted ? 20 : 1;
+    }
   }
 
   Color get _pawnColor {
@@ -93,35 +97,30 @@ class PawnComponent extends CircleComponent with TapCallbacks {
         priority = 10;
         LudoAudio.pawnStep();
       } else {
-        // Linear position interpolation
-        final lerpPos = _startPosition + (_targetPosition - _startPosition) * _moveProgress;
-        // Parabolic arc height for 3D hop effect
-        final arcHeight = sin(_moveProgress * pi) * radius * 1.2;
-        position = Vector2(lerpPos.x, lerpPos.y - arcHeight);
+        // Smooth linear position sliding interpolation
+        position = _startPosition + (_targetPosition - _startPosition) * _moveProgress;
       }
     }
   }
 
   @override
   void render(Canvas canvas) {
-    // Motion trail / hop scale
-    final hopScale = _isMoving ? 1.15 : 1.0;
     final center = Offset(radius, radius);
 
-    // Shadow (separated during hop)
-    final shadowDistance = _isMoving ? 8.0 : 2.0;
+    // Subtle drop shadow
+    const shadowDistance = 2.0;
     final shadowPaint = Paint()
       ..color  = Colors.black38
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, _isMoving ? 6 : 3);
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3);
     canvas.drawCircle(
       Offset(center.dx + shadowDistance, center.dy + shadowDistance),
-      radius * hopScale,
+      radius,
       shadowPaint,
     );
 
     // Body
     final bodyPaint = Paint()..color = _pawnColor;
-    canvas.drawCircle(center, radius * hopScale, bodyPaint);
+    canvas.drawCircle(center, radius, bodyPaint);
 
     // Highlight ring & pulse halo
     if (_isHighlighted) {
@@ -142,7 +141,7 @@ class PawnComponent extends CircleComponent with TapCallbacks {
 
     // White inner circle (classic Ludo pawn look)
     final innerPaint = Paint()..color = Colors.white.withValues(alpha: 0.45);
-    canvas.drawCircle(center, radius * 0.45 * hopScale, innerPaint);
+    canvas.drawCircle(center, radius * 0.45, innerPaint);
   }
 
   void _drawFloatingArrow(Canvas canvas, Offset center) {
@@ -159,6 +158,10 @@ class PawnComponent extends CircleComponent with TapCallbacks {
 
   @override
   void onTapDown(TapDownEvent event) {
+    if (!_isHighlighted) {
+      event.handled = false;
+      return;
+    }
     event.handled = true;
     onTapped();
   }

@@ -5,10 +5,12 @@ import 'package:flame/game.dart' as flame;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/services/audio_service.dart';
 import '../../chat/screens/chat_screen.dart';
 import '../../chat/providers/chat_provider.dart';
 import '../providers/game_provider.dart';
 import '../../lobby/providers/lobby_provider.dart';
+import '../../wallet/providers/wallet_provider.dart';
 import '../engine/ludo_game.dart';
 import '../engine/ludo_logic.dart';
 import '../data/models/game_room_model.dart';
@@ -31,6 +33,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   LudoGame? _ludoGame;
   late final GameNotifier _gameNotifier;
   Timer? _countdownTimer;
+  Timer? _turnTimeoutTimer;
   final List<_FloatingReaction> _activeReactions = [];
   final Set<String> _processedMessageIds = {};
 
@@ -61,13 +64,49 @@ class _GameScreenState extends ConsumerState<GameScreen> {
         setState(() {});
       }
     });
+
+    _turnTimeoutTimer = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => _checkTurnTimeout(),
+    );
   }
 
   @override
   void dispose() {
+    _turnTimeoutTimer?.cancel();
     _countdownTimer?.cancel();
     _gameNotifier.setConnected(false);
     super.dispose();
+  }
+
+  void _checkTurnTimeout() {
+    final userId = ref.read(authProvider).user?.id ?? 0;
+    final state = ref.read(gameStateStreamProvider(widget.roomId)).value;
+    final room = ref.read(gameRoomStreamProvider(widget.roomId)).value;
+    if (state == null || room == null) return;
+
+    if (state.phase == 'waiting' || state.phase == 'finished') return;
+    final deadline = state.turnDeadline;
+    if (deadline == null) return;
+
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final isMyTurn = state.currentTurn == 'user_$userId';
+
+    if (isMyTurn && now >= deadline) {
+      ref.read(gameProvider(widget.roomId).notifier).skipTurnIfNeeded(
+        turnNumber: state.turnNumber,
+        diceRoll: state.diceRoll ?? 0,
+        providedGameId: room.meta.gameId,
+        forceTimeout: true,
+      );
+    } else if (!isMyTurn && now >= deadline + 2000) {
+      ref.read(gameProvider(widget.roomId).notifier).skipTurnIfNeeded(
+        turnNumber: state.turnNumber,
+        diceRoll: state.diceRoll ?? 0,
+        providedGameId: room.meta.gameId,
+        forceTimeout: true,
+      );
+    }
   }
 
   void _onPawnTapped(Pawn pawn) {
@@ -258,17 +297,21 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       final turnChanged  = prevState?.turnNumber != nextState.turnNumber;
       if (!phaseChanged && !rollChanged && !turnChanged) return;
 
+      if (rollChanged && nextState.diceRoll != null) {
+        _ludoGame?.rollDice3D(nextState.diceRoll!);
+      }
+
       if (nextState.phase != 'moving') return;
       if (nextState.diceRoll == null) return;
       if (nextState.currentTurn != 'user_$userId') return;
 
       final room = roomAsync.value;
-      if (room == null) return;
+      if (room == null || room.meta.status == 'finished' || nextState.phase == 'finished') return;
 
       final pawns   = pawnsAsync.value ?? {};
       final players = _sortedPlayers(room, pawns);
       final me      = _playerForUser(players, userId);
-      if (me == null) return;
+      if (me == null || me.hasWon) return;
 
       final validPawns = LudoLogic.validMoves(me, nextState.diceRoll!);
 
@@ -362,12 +405,22 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                 roomId:        widget.roomId,
                 currentUserId: userId,
                 onPawnTapped:  _onPawnTapped,
+                onDiceTapped:  () {
+                  if (phase == 'rolling' && isMyTurn && !gameActions.isRolling) {
+                    ref.read(gameProvider(widget.roomId).notifier).rollDice(players, room.meta.gameId);
+                  }
+                },
                 initialPawns: {
                   for (final p in players) p.color: p.pawns,
                 },
               );
             } else if (_ludoGame != null && players.isNotEmpty) {
               _ludoGame!.onPawnTapped = _onPawnTapped;
+              _ludoGame!.onDiceTapped = () {
+                if (phase == 'rolling' && isMyTurn && !gameActions.isRolling) {
+                  ref.read(gameProvider(widget.roomId).notifier).rollDice(players, room.meta.gameId);
+                }
+              };
               _ludoGame!.syncPlayers(players);
 
               if (phase == 'moving' && isMyTurn && diceRoll != null && me != null) {
@@ -386,9 +439,10 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                   child: Column(
                     children: [
                       _TopBar(
-                        room:   room,
-                        onExit: _handleExitGame,
-                        onChat: () => Navigator.push(
+                        room:        room,
+                        userBalance: ref.watch(walletProvider).wallet?.balance ?? 0,
+                        onExit:      _handleExitGame,
+                        onChat:      () => Navigator.push(
                           context,
                           MaterialPageRoute(
                             builder: (_) =>
@@ -398,9 +452,10 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                       ),
 
                       _PlayerIndicators(
-                        players:     players,
-                        currentTurn: roomState?.currentTurn,
-                        userId:      userId,
+                        players:        players,
+                        currentTurn:    roomState?.currentTurn,
+                        userId:         userId,
+                        turnDeadlineMs: roomState?.turnDeadline,
                       ),
 
                       Expanded(
@@ -468,9 +523,9 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                             .startGame(room.meta.gameId),
                       ),
 
-                      if (phase == 'finished')
+                      if (phase == 'finished' || room.meta.status == 'finished' || winnerId != null || (me?.hasWon ?? false))
                         _WinnerBanner(
-                          isWinner: isWinner,
+                          isWinner: isWinner || (me?.hasWon ?? false),
                           onExit:   () => context.go('/lobby'),
                         ),
                     ],
@@ -651,11 +706,13 @@ class _FloatingReactionOverlayState extends State<_FloatingReactionOverlay>
 
 class _TopBar extends StatelessWidget {
   final GameRoomModel room;
+  final double userBalance;
   final VoidCallback onExit;
   final VoidCallback onChat;
 
   const _TopBar({
     required this.room,
+    required this.userBalance,
     required this.onExit,
     required this.onChat,
   });
@@ -672,10 +729,34 @@ class _TopBar extends StatelessWidget {
             onPressed: onExit,
           ),
           Expanded(
-            child: Text(
-              'Stake: ${Formatters.currency(room.meta.stakeAmount)}',
-              style:     AppTextStyles.heading3,
-              textAlign: TextAlign.center,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  'Stake: ${Formatters.currency(room.meta.stakeAmount)}',
+                  style: AppTextStyles.body.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppColors.card,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: AppColors.primary.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: Text(
+                    'Bal: ${Formatters.currency(userBalance)}',
+                    style: AppTextStyles.caption.copyWith(
+                      color: AppColors.secondary,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           IconButton(
@@ -703,11 +784,13 @@ class _PlayerIndicators extends StatelessWidget {
   final List<LudoPlayer> players;
   final String? currentTurn;
   final int userId;
+  final int? turnDeadlineMs;
 
   const _PlayerIndicators({
     required this.players,
     required this.currentTurn,
     required this.userId,
+    this.turnDeadlineMs,
   });
 
   Color _colorForPlayer(PlayerColor color) {
@@ -769,14 +852,97 @@ class _PlayerIndicators extends StatelessWidget {
                     isActive ? FontWeight.bold : FontWeight.normal,
                   ),
                 ),
-                if (isActive) ...[
-                  const SizedBox(width: 4),
-                  const Icon(Icons.circle, size: 6, color: AppColors.success),
+                if (isActive && turnDeadlineMs != null) ...[
+                  const SizedBox(width: 6),
+                  _TurnTimerRing(
+                    turnDeadlineMs: turnDeadlineMs!,
+                    baseColor: _colorForPlayer(player.color),
+                  ),
                 ],
               ],
             ),
           );
         }).toList(),
+      ),
+    );
+  }
+}
+
+class _TurnTimerRing extends StatefulWidget {
+  final int turnDeadlineMs;
+  final Color baseColor;
+
+  const _TurnTimerRing({
+    required this.turnDeadlineMs,
+    required this.baseColor,
+  });
+
+  @override
+  State<_TurnTimerRing> createState() => _TurnTimerRingState();
+}
+
+class _TurnTimerRingState extends State<_TurnTimerRing> {
+  Timer? _timer;
+  int _remainingSecs = 30;
+
+  @override
+  void initState() {
+    super.initState();
+    _updateTime();
+    _timer = Timer.periodic(const Duration(milliseconds: 200), (_) => _updateTime());
+  }
+
+  void _updateTime() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final diff = widget.turnDeadlineMs - now;
+    final secs = (diff / 1000).ceil().clamp(0, 30);
+
+    if (secs != _remainingSecs && secs <= 5 && secs > 0) {
+      LudoAudio.timerTick();
+    }
+
+    if (mounted) {
+      setState(() {
+        _remainingSecs = secs;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isWarning = _remainingSecs <= 10;
+    final isCritical = _remainingSecs <= 5;
+    final color = isCritical
+        ? AppColors.error
+        : (isWarning ? AppColors.warning : AppColors.success);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.2),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color, width: 1.5),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.timer_outlined, size: 12, color: color),
+          const SizedBox(width: 3),
+          Text(
+            '${_remainingSecs}s',
+            style: AppTextStyles.caption.copyWith(
+              color: color,
+              fontWeight: FontWeight.bold,
+              fontSize: 11,
+            ),
+          ),
+        ],
       ),
     );
   }

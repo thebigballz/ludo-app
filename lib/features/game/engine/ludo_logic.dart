@@ -19,8 +19,8 @@ class Pawn {
   });
 
   bool get isHome     => state == PawnState.home;
-  bool get isActive   => state == PawnState.active && position < 57;
-  bool get isFinished => state == PawnState.finished || position >= 57;
+  bool get isActive   => state == PawnState.active && position < 56;
+  bool get isFinished => state == PawnState.finished || position >= 56;
 }
 
 class LudoPlayer {
@@ -79,7 +79,7 @@ class LudoLogic {
   // blue) at logical 50, so 51 is the first home-column tile and 57
   // is finished.
   static const int homeColumnStart  = 51;
-  static const int finishedPosition = 57;
+  static const int finishedPosition = 56;
 
   // -------------------------------------------------------
   // Coordinate mapping

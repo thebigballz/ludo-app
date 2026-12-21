@@ -185,8 +185,9 @@ class GameNotifier extends StateNotifier<GameActionState> {
     required int turnNumber,
     required int diceRoll,
     int? providedGameId,
+    bool forceTimeout = false,
   }) async {
-    final turnKey = '$turnNumber:$diceRoll';
+    final turnKey = '$turnNumber:$diceRoll:$forceTimeout';
     if (_lastSkippedTurnKey == turnKey || state.isSkipping || state.isMoving) {
       return;
     }
@@ -195,14 +196,13 @@ class GameNotifier extends StateNotifier<GameActionState> {
     state = state.copyWith(isSkipping: true, clearError: true);
 
     try {
-      // Wait for an in-flight /roll HTTP response so we never drop the skip
-      // due to Firebase pushing the new dice_roll before HTTP completes.
       if (_activeRollFuture != null) {
         await _activeRollFuture;
       }
 
-      // Brief pause so players can see the rolled die before passing turn.
-      await Future.delayed(const Duration(milliseconds: 900));
+      if (!forceTimeout) {
+        await Future.delayed(const Duration(milliseconds: 900));
+      }
       if (!mounted) return;
 
       final gameId = await _gameId(providedGameId);
@@ -210,7 +210,7 @@ class GameNotifier extends StateNotifier<GameActionState> {
         throw StateError('Game ID is unavailable.');
       }
 
-      await _repository.skipTurn(gameId);
+      await _repository.skipTurn(gameId, forceTimeout: forceTimeout);
     } catch (e) {
       _lastSkippedTurnKey = null;
       if (mounted) {
@@ -230,8 +230,11 @@ class GameNotifier extends StateNotifier<GameActionState> {
     required List<LudoPlayer> players,
     int? providedGameId,
   }) async {
+    final settings = _ref.read(settingsProvider);
+    if (!settings.isAutoMoveEnabled) return;
+
     final turnKey = '$turnNumber:$diceRoll:${pawn.id}';
-    if (_lastAutoMovedTurnKey == turnKey || state.isMoving || state.isRolling || state.isSkipping) {
+    if (_lastAutoMovedTurnKey == turnKey || state.isMoving || state.isSkipping) {
       return;
     }
 

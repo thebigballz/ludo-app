@@ -178,7 +178,14 @@ class BoardComponent extends PositionComponent with HasGameRef<LudoGame> {
     if (sharedIdx == null) {
       return Vector2(boardSize / 2, boardSize / 2);
     }
-    return sharedTilePositions[sharedIdx]!;
+
+    final basePos = sharedTilePositions[sharedIdx]!;
+    // Subtle color-based quadrant micro-offset so stacked pawns on safe tiles remain visible and distinct
+    final colorIdx = color.index;
+    final offsetX = ((colorIdx % 2) == 0 ? -1 : 1) * (tileSize * 0.12);
+    final offsetY = (colorIdx < 2 ? -1 : 1) * (tileSize * 0.12);
+
+    return basePos + Vector2(offsetX, offsetY);
   }
 
   static const Map<PlayerColor, Color> _palette = {

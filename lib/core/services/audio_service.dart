@@ -24,4 +24,10 @@ class LudoAudio {
     if (hapticsEnabled) HapticFeedback.vibrate();
     if (soundEnabled) SystemSound.play(SystemSoundType.alert);
   }
+
+  /// Play haptic & audio feedback for turn timer tick (final 5s)
+  static void timerTick({bool soundEnabled = true, bool hapticsEnabled = true}) {
+    if (hapticsEnabled) HapticFeedback.selectionClick();
+    if (soundEnabled) SystemSound.play(SystemSoundType.click);
+  }
 }

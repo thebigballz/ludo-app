@@ -108,6 +108,7 @@ class GameRoomState {
   final int? diceRoll;
   final String phase;
   final String? winner;
+  final int? turnDeadline;
 
   const GameRoomState({
     this.currentTurn,
@@ -115,15 +116,17 @@ class GameRoomState {
     this.diceRoll,
     required this.phase,
     this.winner,
+    this.turnDeadline,
   });
 
   factory GameRoomState.fromJson(Map<dynamic, dynamic> json) {
     return GameRoomState(
-      currentTurn: json['current_turn']?.toString(),
-      turnNumber:  _parseInt(json['turn_number'], 0),
-      diceRoll:    _parseNullableInt(json['dice_roll']),
-      phase:       json['phase']?.toString() ?? 'waiting',
-      winner:      json['winner']?.toString(),
+      currentTurn:  json['current_turn']?.toString(),
+      turnNumber:   _parseInt(json['turn_number'], 0),
+      diceRoll:     _parseNullableInt(json['dice_roll']),
+      phase:        json['phase']?.toString() ?? 'waiting',
+      winner:       json['winner']?.toString(),
+      turnDeadline: _parseNullableInt(json['turn_deadline']),
     );
   }
 }
