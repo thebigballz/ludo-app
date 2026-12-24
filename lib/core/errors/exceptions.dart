@@ -9,10 +9,11 @@ class ServerException implements Exception {
 }
 
 class UnauthorizedException implements Exception {
-  const UnauthorizedException();
+  final String message;
+  const UnauthorizedException({this.message = 'Session expired. Please log in again.'});
 
   @override
-  String toString() => 'UnauthorizedException: Session expired. Please login again.';
+  String toString() => 'UnauthorizedException: $message';
 }
 
 class NetworkException implements Exception {

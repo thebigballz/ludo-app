@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import '../../../../core/errors/exceptions.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/endpoints.dart';
 import '../models/game_model.dart';
@@ -15,18 +16,20 @@ class LobbyRepository {
             : null,
       );
 
-      // Temporary debug
-      print('STATUS: ${response.statusCode}');
-      print('DATA: ${response.data}');
+      if (response.data is! Map) {
+        throw const ServerException(message: 'Invalid response from server.');
+      }
 
       final rawTables = response.data['tables'];
+      if (rawTables == null) {
+        return [];
+      }
+
       final data = (rawTables is Map)
-          ? rawTables['data'] as List<dynamic>
-          : rawTables as List<dynamic>;
-      return data.map((e) => GameModel.fromJson(e)).toList();
+          ? (rawTables['data'] as List<dynamic>?) ?? []
+          : (rawTables as List<dynamic>);
+      return data.map((e) => GameModel.fromJson(e as Map<String, dynamic>)).toList();
     } on DioException catch (e) {
-      print('DIO ERROR: ${e.message}');
-      print('RESPONSE: ${e.response?.data}');
       ApiClient.handleError(e);
     }
   }

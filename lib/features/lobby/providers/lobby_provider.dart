@@ -73,6 +73,8 @@ class LobbyNotifier extends StateNotifier<LobbyState> {
         isLoading: false,
         error:     'No internet connection.',
       );
+    } on UnauthorizedException catch (e) {
+      state = state.copyWith(isLoading: false, error: e.message);
     } on ServerException catch (e) {
       state = state.copyWith(isLoading: false, error: e.message);
     } catch (e) {
@@ -97,6 +99,9 @@ class LobbyNotifier extends StateNotifier<LobbyState> {
       final game = await _repository.joinTable(gameId);
       state = state.copyWith(isJoining: false);
       return game;
+    } on UnauthorizedException catch (e) {
+      state = state.copyWith(isJoining: false, actionError: e.message);
+      return null;
     } on ServerException catch (e) {
       state = state.copyWith(isJoining: false, actionError: e.message);
       return null;
@@ -118,6 +123,9 @@ class LobbyNotifier extends StateNotifier<LobbyState> {
       await _repository.leaveTable(gameId);
       await loadTables();
       return true;
+    } on UnauthorizedException catch (e) {
+      state = state.copyWith(actionError: e.message);
+      return false;
     } on ServerException catch (e) {
       state = state.copyWith(actionError: e.message);
       return false;
@@ -136,6 +144,9 @@ class LobbyNotifier extends StateNotifier<LobbyState> {
       await _repository.exitGame(gameId);
       await loadTables();
       return true;
+    } on UnauthorizedException catch (e) {
+      state = state.copyWith(actionError: e.message);
+      return false;
     } on ServerException catch (e) {
       state = state.copyWith(actionError: e.message);
       return false;

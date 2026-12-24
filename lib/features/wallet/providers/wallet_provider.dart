@@ -67,6 +67,8 @@ class WalletNotifier extends StateNotifier<WalletState> {
         isLoading: false,
         error:     'No internet connection.',
       );
+    } on UnauthorizedException catch (e) {
+      state = state.copyWith(isLoading: false, error: e.message);
     } on ServerException catch (e) {
       state = state.copyWith(isLoading: false, error: e.message);
     } catch (e) {
@@ -88,6 +90,8 @@ class WalletNotifier extends StateNotifier<WalletState> {
         isLoading: false,
         error:     'No internet connection.',
       );
+    } on UnauthorizedException catch (e) {
+      state = state.copyWith(isLoading: false, error: e.message);
     } on ServerException catch (e) {
       state = state.copyWith(isLoading: false, error: e.message);
     } catch (e) {
@@ -105,6 +109,9 @@ class WalletNotifier extends StateNotifier<WalletState> {
       await _repository.deposit(phone: phone, amount: amount);
       state = state.copyWith(isDepositing: false);
       return true;
+    } on UnauthorizedException catch (e) {
+      state = state.copyWith(isDepositing: false, error: e.message);
+      return false;
     } on ServerException catch (e) {
       state = state.copyWith(isDepositing: false, error: e.message);
       return false;
@@ -132,6 +139,9 @@ class WalletNotifier extends StateNotifier<WalletState> {
       await loadWallet();
       state = state.copyWith(isWithdrawing: false);
       return true;
+    } on UnauthorizedException catch (e) {
+      state = state.copyWith(isWithdrawing: false, error: e.message);
+      return false;
     } on ServerException catch (e) {
       state = state.copyWith(isWithdrawing: false, error: e.message);
       return false;
