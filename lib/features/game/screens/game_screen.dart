@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:core';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:flame/game.dart' as flame;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -84,6 +85,10 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     final state = ref.read(gameStateStreamProvider(widget.roomId)).value;
     final room = ref.read(gameRoomStreamProvider(widget.roomId)).value;
     if (state == null || room == null) return;
+
+    final rtdbConnected = ref.read(connectionStateStreamProvider).value;
+    final actionState = ref.read(gameProvider(widget.roomId));
+    if (rtdbConnected == false || actionState.isOffline) return;
 
     if (state.phase == 'waiting' || state.phase == 'finished') return;
     final deadline = state.turnDeadline;
@@ -278,10 +283,23 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     final stateAsync      = ref.watch(gameStateStreamProvider(widget.roomId));
     final pawnsAsync      = ref.watch(gamePawnsStreamProvider(widget.roomId) as ProviderListenable<dynamic>);
     final gameActions     = ref.watch(gameProvider(widget.roomId));
+    final connectionAsync = ref.watch(connectionStateStreamProvider);
+    final isDisconnected  = connectionAsync.value == false || gameActions.isOffline;
 
-    // Surface server / network errors for roll, move, skip, and start actions
+    // Automatically re-register presence and clear stale offline errors on reconnect
+    ref.listen<AsyncValue<bool>>(connectionStateStreamProvider, (prev, next) {
+      final wasConnected = prev?.value;
+      final isNowConnected = next.value;
+      if (isNowConnected == true && wasConnected == false && mounted) {
+        AppSnackbar.clear(context);
+        ref.read(gameProvider(widget.roomId).notifier).handleReconnected();
+      }
+    });
+
+    // Surface non-network server/action errors (network state uses the top banner)
     ref.listen<GameActionState>(gameProvider(widget.roomId), (prev, next) {
       if (next.error != null && next.error != prev?.error && mounted) {
+        if (next.error == 'No internet connection.') return;
         AppSnackbar.error(context, next.error!);
       }
     });
@@ -296,10 +314,6 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       final rollChanged  = prevState?.diceRoll != nextState.diceRoll;
       final turnChanged  = prevState?.turnNumber != nextState.turnNumber;
       if (!phaseChanged && !rollChanged && !turnChanged) return;
-
-      if (rollChanged && nextState.diceRoll != null) {
-        _ludoGame?.rollDice3D(nextState.diceRoll!);
-      }
 
       if (nextState.phase != 'moving') return;
       if (nextState.diceRoll == null) return;
@@ -405,22 +419,12 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                 roomId:        widget.roomId,
                 currentUserId: userId,
                 onPawnTapped:  _onPawnTapped,
-                onDiceTapped:  () {
-                  if (phase == 'rolling' && isMyTurn && !gameActions.isRolling) {
-                    ref.read(gameProvider(widget.roomId).notifier).rollDice(players, room.meta.gameId);
-                  }
-                },
                 initialPawns: {
                   for (final p in players) p.color: p.pawns,
                 },
               );
             } else if (_ludoGame != null && players.isNotEmpty) {
               _ludoGame!.onPawnTapped = _onPawnTapped;
-              _ludoGame!.onDiceTapped = () {
-                if (phase == 'rolling' && isMyTurn && !gameActions.isRolling) {
-                  ref.read(gameProvider(widget.roomId).notifier).rollDice(players, room.meta.gameId);
-                }
-              };
               _ludoGame!.syncPlayers(players);
 
               if (phase == 'moving' && isMyTurn && diceRoll != null && me != null) {
@@ -451,6 +455,18 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                         ),
                       ),
 
+                      if (isDisconnected)
+                        _ConnectionBanner(
+                          onReconnect: () async {
+                            AppSnackbar.clear(context);
+                            await ref.read(gameProvider(widget.roomId).notifier).reconnect();
+                            if (!mounted) return;
+                            ref.invalidate(gameRoomStreamProvider(widget.roomId));
+                            ref.invalidate(gameStateStreamProvider(widget.roomId));
+                            ref.invalidate(gamePawnsStreamProvider(widget.roomId));
+                          },
+                        ),
+
                       _PlayerIndicators(
                         players:        players,
                         currentTurn:    roomState?.currentTurn,
@@ -458,41 +474,34 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                         turnDeadlineMs: roomState?.turnDeadline,
                       ),
 
-                      Expanded(
-                        child: SingleChildScrollView(
-                          physics: const BouncingScrollPhysics(),
-                          child: Column(
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.all(4),
-                                child: AspectRatio(
-                                  aspectRatio: 1,
-                                  child: _ludoGame != null
-                                      ? flame.GameWidget(game: _ludoGame!)
-                                      : const Center(
-                                    child: CircularProgressIndicator(
-                                      color: AppColors.primary,
-                                    ),
-                                  ),
-                                ),
-                              ),
+                      Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: AspectRatio(
+                          aspectRatio: 1,
+                          child: _ludoGame != null
+                              ? flame.GameWidget(game: _ludoGame!)
+                              : const Center(
+                            child: CircularProgressIndicator(
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ),
+                      ),
 
-                              SubBoardHub(
-                                roomId: widget.roomId,
-                                room: room,
-                                players: players,
-                                state: roomState,
-                                userId: userId,
-                                onReactionSent: _triggerReaction,
-                                onExpandChat: () => Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) =>
-                                        ChatScreen(roomId: widget.roomId),
-                                  ),
-                                ),
-                              ),
-                            ],
+                      Expanded(
+                        child: SubBoardHub(
+                          roomId: widget.roomId,
+                          room: room,
+                          players: players,
+                          state: roomState,
+                          userId: userId,
+                          onReactionSent: _triggerReaction,
+                          onExpandChat: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  ChatScreen(roomId: widget.roomId),
+                            ),
                           ),
                         ),
                       ),
@@ -892,6 +901,14 @@ class _TurnTimerRingState extends State<_TurnTimerRing> {
     _timer = Timer.periodic(const Duration(milliseconds: 200), (_) => _updateTime());
   }
 
+  @override
+  void didUpdateWidget(covariant _TurnTimerRing oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.turnDeadlineMs != widget.turnDeadlineMs) {
+      _updateTime();
+    }
+  }
+
   void _updateTime() {
     final now = DateTime.now().millisecondsSinceEpoch;
     final diff = widget.turnDeadlineMs - now;
@@ -1067,130 +1084,139 @@ class _BottomControlsState extends State<_BottomControls>
 
   @override
   Widget build(BuildContext context) {
-    if (widget.phase == 'waiting') {
-      final hasMinPlayers = widget.playerCount >= widget.minPlayers;
-      final remaining = _remainingStartSeconds;
-      final canStartAtMs = widget.canStartAtMs;
-      final gameId = widget.gameId;
-      final hasValidGameId = gameId != null && gameId > 0;
-      final timerExpired = canStartAtMs != null && canStartAtMs <= DateTime.now().millisecondsSinceEpoch;
-
-      return Container(
-        padding: const EdgeInsets.all(16),
-        color: AppColors.surface,
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                !hasMinPlayers
-                    ? 'Waiting for players (${widget.playerCount}/${widget.maxPlayers})...'
-                    : remaining > 0
-                        ? 'Waiting for more players (${widget.playerCount}/${widget.maxPlayers}) — Start unlocks in ${remaining}s'
-                        : '${widget.playerCount}/${widget.maxPlayers} players ready! You can start now.',
-                style: AppTextStyles.bodySecondary,
-              ),
-            ),
-            if (hasMinPlayers && timerExpired) ...[
-              const SizedBox(width: 12),
-              ElevatedButton(
-                onPressed: hasValidGameId && !widget.isStarting
-                    ? widget.onStartGame
-                    : null,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor:
-                      hasValidGameId ? AppColors.primary : AppColors.card,
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size(120, 44),
-                ),
-                child: widget.isStarting
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : Text(timerExpired ? 'Start Game' : 'Start (${remaining}s)'),
-              ),
-            ],
-          ],
-        ),
-      );
-    }
+    final hasMinPlayers = widget.playerCount >= widget.minPlayers;
+    final remaining = _remainingStartSeconds;
+    final canStartAtMs = widget.canStartAtMs;
+    final gameId = widget.gameId;
+    final hasValidGameId = gameId != null && gameId > 0;
+    final timerExpired = canStartAtMs != null && canStartAtMs <= DateTime.now().millisecondsSinceEpoch;
 
     final displayRoll = widget.isRolling
         ? _animatedFace
-        : widget.lastRoll;
+        : (widget.lastRoll ?? 1);
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       color:   AppColors.surface,
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
+          // 3D Isometric Dice Button Card (with non-intrusive corner spinner on skip)
           GestureDetector(
             onTap: _canRoll ? widget.onRoll : null,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              width:  72,
-              height: 72,
-              decoration: BoxDecoration(
-                color: _canRoll ? AppColors.primary : AppColors.card,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: _canRoll
-                    ? [
-                  BoxShadow(
-                    color:      AppColors.primary.withValues(alpha: 0.4),
-                    blurRadius: 12,
-                    spreadRadius: 2,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  width:  68,
+                  height: 68,
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: _canRoll ? AppColors.primary : AppColors.card,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: _canRoll ? AppColors.primary : AppColors.surface,
+                      width: 2,
+                    ),
+                    boxShadow: _canRoll
+                        ? [
+                      BoxShadow(
+                        color:      AppColors.primary.withValues(alpha: 0.4),
+                        blurRadius: 10,
+                        spreadRadius: 1,
+                      ),
+                    ]
+                        : [],
                   ),
-                ]
-                    : [],
-              ),
-              child: widget.isSkipping
-                  ? const Center(
-                child: CircularProgressIndicator(
-                  color:       Colors.white,
-                  strokeWidth: 2,
-                ),
-              )
-                  : AnimatedBuilder(
-                animation: _spinController,
-                builder: (context, child) {
-                  return Transform.rotate(
-                    angle: _spinController.value * 2 * pi,
-                    child: child,
-                  );
-                },
-                child: Center(
-                  child: Text(
-                    displayRoll != null ? _diceEmoji(displayRoll) : '🎲',
-                    style: const TextStyle(fontSize: 36),
+                  child: AnimatedBuilder(
+                    animation: _spinController,
+                    builder: (context, child) {
+                      return Transform.rotate(
+                        angle: _spinController.value * 2 * pi,
+                        child: child,
+                      );
+                    },
+                    child: Center(
+                      child: _DiceFaceCard(face: displayRoll),
+                    ),
                   ),
                 ),
-              ),
+                if (widget.isSkipping)
+                  Positioned(
+                    top: -4,
+                    right: -4,
+                    child: Container(
+                      width: 18,
+                      height: 18,
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: AppColors.warning,
+                          width: 1.2,
+                        ),
+                      ),
+                      child: const CircularProgressIndicator(
+                        color: AppColors.warning,
+                        strokeWidth: 1.8,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
 
+          const SizedBox(width: 16),
+
+          // Status & Start Button
           Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                _statusText(),
-                style:     AppTextStyles.bodySecondary,
-                textAlign: TextAlign.center,
-              ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.phase == 'waiting'
+                      ? (!hasMinPlayers
+                          ? 'Waiting for players (${widget.playerCount}/${widget.maxPlayers})...'
+                          : remaining > 0
+                              ? 'Waiting for players (${widget.playerCount}/${widget.maxPlayers}) — Start unlocks in ${remaining}s'
+                              : '${widget.playerCount}/${widget.maxPlayers} players ready! You can start now.')
+                      : _statusText(),
+                  style: AppTextStyles.body.copyWith(
+                    fontWeight: _canRoll ? FontWeight.bold : FontWeight.normal,
+                    color: _canRoll ? AppColors.secondary : AppColors.textSecondary,
+                  ),
+                ),
+                if (widget.phase == 'waiting' && hasMinPlayers && timerExpired) ...[
+                  const SizedBox(height: 8),
+                  ElevatedButton(
+                    onPressed: hasValidGameId && !widget.isStarting
+                        ? widget.onStartGame
+                        : null,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(120, 38),
+                    ),
+                    child: widget.isStarting
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text('Start Game'),
+                  ),
+                ],
+              ],
             ),
           ),
         ],
       ),
     );
-  }
-
-  String _diceEmoji(int roll) {
-    const emojis = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
-    return emojis[(roll - 1).clamp(0, 5)];
   }
 
   String _statusText() {
@@ -1245,4 +1271,383 @@ class _WinnerBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ConnectionBanner extends StatelessWidget {
+  final Future<void> Function() onReconnect;
+
+  const _ConnectionBanner({required this.onReconnect});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      color: AppColors.warning.withValues(alpha: 0.16),
+      child: Row(
+        children: [
+          const SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: AppColors.warning,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Connection lost — reconnecting...',
+              style: AppTextStyles.caption.copyWith(
+                color: AppColors.warning,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: onReconnect,
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.warning,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              'Reconnect',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DiceFaceCard extends StatelessWidget {
+  final int face;
+
+  const _DiceFaceCard({required this.face});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 56,
+      height: 56,
+      child: CustomPaint(
+        painter: _IsometricDicePainter(face: face.clamp(1, 6)),
+      ),
+    );
+  }
+}
+
+class _IsometricDicePainter extends CustomPainter {
+  final int face;
+
+  _IsometricDicePainter({required this.face});
+
+  static (int left, int right) _adjacentFacesForTop(int top) {
+    switch (top) {
+      case 1:
+        return (2, 3);
+      case 2:
+        return (3, 1);
+      case 3:
+        return (1, 2);
+      case 4:
+        return (2, 1);
+      case 5:
+        return (1, 3);
+      case 6:
+        return (3, 2);
+      default:
+        return (2, 3);
+    }
+  }
+
+  static List<(double, double)> _pipUVs(int value, {bool mirror = false}) {
+    final List<(double, double)> base;
+    switch (value) {
+      case 1:
+        base = const [(0.0, 0.0)];
+        break;
+      case 2:
+        base = const [(-0.5, -0.5), (0.5, 0.5)];
+        break;
+      case 3:
+        base = const [(-0.52, -0.52), (0.0, 0.0), (0.52, 0.52)];
+        break;
+      case 4:
+        base = const [(-0.48, -0.48), (0.48, -0.48), (-0.48, 0.48), (0.48, 0.48)];
+        break;
+      case 5:
+        base = const [(-0.5, -0.5), (0.5, -0.5), (0.0, 0.0), (-0.5, 0.5), (0.5, 0.5)];
+        break;
+      case 6:
+        base = const [
+          (-0.48, -0.54),
+          (0.48, -0.54),
+          (-0.48, 0.0),
+          (0.48, 0.0),
+          (-0.48, 0.54),
+          (0.48, 0.54),
+        ];
+        break;
+      default:
+        base = const [(0.0, 0.0)];
+    }
+    if (!mirror) return base;
+    return base.map((p) => (-p.$1, p.$2)).toList();
+  }
+
+  Path _roundedPolygon(List<Offset> points, double radius) {
+    final path = Path();
+    final count = points.length;
+    if (count < 3) return path;
+
+    for (int i = 0; i < count; i++) {
+      final prev = points[(i - 1 + count) % count];
+      final curr = points[i];
+      final next = points[(i + 1) % count];
+
+      final toPrev = prev - curr;
+      final toNext = next - curr;
+      final lenPrev = toPrev.distance;
+      final lenNext = toNext.distance;
+      final r = min(radius, min(lenPrev, lenNext) * 0.45);
+
+      final start = curr + toPrev * (r / lenPrev);
+      final end = curr + toNext * (r / lenNext);
+
+      if (i == 0) {
+        path.moveTo(start.dx, start.dy);
+      } else {
+        path.lineTo(start.dx, start.dy);
+      }
+      path.quadraticBezierTo(curr.dx, curr.dy, end.dx, end.dy);
+    }
+
+    path.close();
+    return path;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = min(size.width, size.height);
+    final cx = size.width / 2;
+
+    // Balanced 1:1:1 isometric cube proportions (slanted edge ≈ 0.454s, depth = 0.455s)
+    final w = s * 0.40;
+    final hTop = s * 0.215;
+    final depth = s * 0.455;
+    final topY = s * 0.045 + (size.height - s) / 2;
+
+    final pTop = Offset(cx, topY);
+    final pLeft = Offset(cx - w, topY + hTop);
+    final pRight = Offset(cx + w, topY + hTop);
+    final pMid = Offset(cx, topY + hTop * 2);
+
+    final pBotLeft = Offset(pLeft.dx, pLeft.dy + depth);
+    final pBot = Offset(pMid.dx, pMid.dy + depth);
+    final pBotRight = Offset(pRight.dx, pRight.dy + depth);
+
+    final cornerRadius = s * 0.085;
+
+    // Outer hexagon silhouette with rounded corners
+    final outerPoints = [pTop, pRight, pBotRight, pBot, pBotLeft, pLeft];
+    final outerPath = _roundedPolygon(outerPoints, cornerRadius);
+
+    // Grounded soft drop shadow beneath the cube
+    canvas.save();
+    canvas.translate(0, s * 0.045);
+    canvas.drawPath(
+      outerPath,
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.35)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, s * 0.06),
+    );
+    canvas.restore();
+
+    // Clip all three faces smoothly inside the rounded 3D silhouette
+    canvas.save();
+    canvas.clipPath(outerPath);
+
+    // Base fill prevents any hairline gaps between faces
+    canvas.drawPath(outerPath, Paint()..color = const Color(0xFFDCE0E6));
+
+    // Left Face (light cool gray, lit indirectly)
+    final leftPath = Path()
+      ..moveTo(pLeft.dx, pLeft.dy)
+      ..lineTo(pMid.dx, pMid.dy)
+      ..lineTo(pBot.dx, pBot.dy)
+      ..lineTo(pBotLeft.dx, pBotLeft.dy)
+      ..close();
+    final leftPaint = Paint()
+      ..shader = const LinearGradient(
+        colors: [Color(0xFFECEFF3), Color(0xFFD8DCE3)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ).createShader(Rect.fromPoints(pLeft, pBot));
+    canvas.drawPath(leftPath, leftPaint);
+
+    // Right Face (medium cool gray, in shadow)
+    final rightPath = Path()
+      ..moveTo(pMid.dx, pMid.dy)
+      ..lineTo(pRight.dx, pRight.dy)
+      ..lineTo(pBotRight.dx, pBotRight.dy)
+      ..lineTo(pBot.dx, pBot.dy)
+      ..close();
+    final rightPaint = Paint()
+      ..shader = const LinearGradient(
+        colors: [Color(0xFFCBD1DA), Color(0xFFB3BAC6)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ).createShader(Rect.fromPoints(pMid, pBotRight));
+    canvas.drawPath(rightPath, rightPaint);
+
+    // Top Face (brightest crisp white, lit from above)
+    final topPath = Path()
+      ..moveTo(pTop.dx, pTop.dy)
+      ..lineTo(pRight.dx, pRight.dy)
+      ..lineTo(pMid.dx, pMid.dy)
+      ..lineTo(pLeft.dx, pLeft.dy)
+      ..close();
+    final topPaint = Paint()
+      ..shader = const LinearGradient(
+        colors: [Color(0xFFFFFFFF), Color(0xFFF1F3F6)],
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+      ).createShader(Rect.fromPoints(pTop, pMid));
+    canvas.drawPath(topPath, topPaint);
+
+    // Soft glossy bevel highlights along the three interior cube edges
+    final topRidgePath = Path()
+      ..moveTo(pLeft.dx, pLeft.dy)
+      ..lineTo(pMid.dx, pMid.dy)
+      ..lineTo(pRight.dx, pRight.dy);
+    canvas.drawPath(
+      topRidgePath,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.72)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = s * 0.032
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, s * 0.014),
+    );
+
+    canvas.drawLine(
+      pMid,
+      pBot,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.4)
+        ..strokeWidth = s * 0.022
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, s * 0.012),
+    );
+
+    // Draw perspective-aligned pips on all three visible faces
+    final (leftValue, rightValue) = _adjacentFacesForTop(face);
+
+    // Top face (shows the rolled value)
+    _drawFacePips(
+      canvas: canvas,
+      p00: pLeft,
+      p10: pTop,
+      p11: pRight,
+      p01: pMid,
+      value: face,
+      pipColor: const Color(0xFF1F2329),
+      redPipColor: const Color(0xFFE53935),
+      shadowColor: Colors.black.withValues(alpha: 0.16),
+      mirror: false,
+    );
+
+    // Left face
+    _drawFacePips(
+      canvas: canvas,
+      p00: pLeft,
+      p10: pMid,
+      p11: pBot,
+      p01: pBotLeft,
+      value: leftValue,
+      pipColor: const Color(0xFF2E333B),
+      redPipColor: const Color(0xFFD32F2F),
+      shadowColor: Colors.black.withValues(alpha: 0.18),
+      mirror: false,
+    );
+
+    // Right face
+    _drawFacePips(
+      canvas: canvas,
+      p00: pMid,
+      p10: pRight,
+      p11: pBotRight,
+      p01: pBot,
+      value: rightValue,
+      pipColor: const Color(0xFF20242A),
+      redPipColor: const Color(0xFFC62828),
+      shadowColor: Colors.black.withValues(alpha: 0.2),
+      mirror: true,
+    );
+
+    canvas.restore();
+
+    // Subtle crisp outer rim shading for polished 3D edge separation
+    canvas.drawPath(
+      outerPath,
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.12)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8,
+    );
+  }
+
+  void _drawFacePips({
+    required Canvas canvas,
+    required Offset p00,
+    required Offset p10,
+    required Offset p11,
+    required Offset p01,
+    required int value,
+    required Color pipColor,
+    required Color redPipColor,
+    required Color shadowColor,
+    required bool mirror,
+  }) {
+    final center = Offset(
+      (p00.dx + p10.dx + p11.dx + p01.dx) / 4,
+      (p00.dy + p10.dy + p11.dy + p01.dy) / 4,
+    );
+    final eU = (p10 - p00) / 2;
+    final eV = (p01 - p00) / 2;
+
+    final pipRadius = value == 1 ? 0.25 : 0.19;
+    final uvs = _pipUVs(value, mirror: mirror);
+    final isSingleRed = value == 1;
+
+    final mainPaint = Paint()..color = isSingleRed ? redPipColor : pipColor;
+    final insetPaint = Paint()..color = shadowColor;
+
+    for (final (u, v) in uvs) {
+      final tx = center.dx + u * eU.dx + v * eV.dx;
+      final ty = center.dy + u * eU.dy + v * eV.dy;
+
+      canvas.save();
+      canvas.transform(Float64List.fromList([
+        eU.dx, eU.dy, 0, 0,
+        eV.dx, eV.dy, 0, 0,
+        0,     0,     1, 0,
+        tx,    ty,    0, 1,
+      ]));
+
+      // Subtle recessed rim behind each pip
+      canvas.drawCircle(const Offset(0.0, -0.02), pipRadius * 1.06, insetPaint);
+      canvas.drawCircle(Offset.zero, pipRadius, mainPaint);
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _IsometricDicePainter oldDelegate) =>
+      oldDelegate.face != face;
 }

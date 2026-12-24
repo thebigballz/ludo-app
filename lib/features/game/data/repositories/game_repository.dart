@@ -119,17 +119,34 @@ class GameRepository {
   }
 
   /// Ask the Laravel API to advance the turn when no legal pawn move exists or timeout occurred.
-  Future<void> skipTurn(int gameId, {bool forceTimeout = false}) async {
+  Future<void> skipTurn(
+    int gameId, {
+    bool forceTimeout = false,
+    int? turnNumber,
+  }) async {
     try {
       await _dio.post(
         Endpoints.skipTurn(gameId),
         data: {
           if (forceTimeout) 'force_timeout': true,
+          if (turnNumber != null) 'turn_number': turnNumber,
         },
       );
     } on DioException catch (e) {
       ApiClient.handleError(e);
     }
+  }
+
+  /// Watches Firebase RTDB's built-in `.info/connected` presence node.
+  Stream<bool> watchConnectionState() {
+    return _db.ref('.info/connected').onValue.map((event) {
+      return event.snapshot.value == true;
+    });
+  }
+
+  /// Forces Firebase RTDB to re-establish its socket connection.
+  Future<void> goOnline() async {
+    await _db.goOnline();
   }
 
   Future<void> setPlayerConnected(

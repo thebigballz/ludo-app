@@ -5,24 +5,20 @@ import 'board_component.dart';
 import 'pawn_component.dart';
 import 'particle_effects.dart';
 import 'ludo_logic.dart';
-import 'dice_3d_component.dart';
 import '../../../core/services/audio_service.dart';
 
 class LudoGame extends FlameGame {
   final String roomId;
   final int currentUserId;
   Function(Pawn) onPawnTapped;
-  VoidCallback? onDiceTapped;
 
   late BoardComponent _board;
-  Dice3DComponent? _dice3d;
   final Map<PlayerColor, List<Pawn>> allPawns = {};
 
   LudoGame({
     required this.roomId,
     required this.currentUserId,
     required this.onPawnTapped,
-    this.onDiceTapped,
     Map<PlayerColor, List<Pawn>>? initialPawns,
   }) {
     if (initialPawns != null) {
@@ -37,18 +33,6 @@ class LudoGame extends FlameGame {
 
     _board = BoardComponent();
     await add(_board);
-
-    final boardDim = _board.boardSize;
-    final diceSize = Vector2.all(boardDim * 0.16);
-    final dicePos = Vector2(boardDim / 2 - diceSize.x / 2, boardDim / 2 - diceSize.y / 2);
-
-    _dice3d = Dice3DComponent(
-      position: dicePos,
-      size: diceSize,
-      boardSize: boardDim,
-      onTapped: () => onDiceTapped?.call(),
-    );
-    await add(_dice3d!);
 
     for (final pawns in allPawns.values) {
       for (final pawn in pawns) {
@@ -153,9 +137,5 @@ class LudoGame extends FlameGame {
     for (final component in children.whereType<PawnComponent>()) {
       component.setHighlighted(false);
     }
-  }
-
-  void rollDice3D(int targetValue) {
-    _dice3d?.rollTo(targetValue);
   }
 }

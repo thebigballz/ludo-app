@@ -90,9 +90,8 @@ class _SubBoardHubState extends ConsumerState<SubBoardHub> {
             ),
           ),
 
-          // Tab Content Area (~150px height)
-          SizedBox(
-            height: 140,
+          // Tab Content Area
+          Expanded(
             child: IndexedStack(
               index: _selectedTab,
               children: [

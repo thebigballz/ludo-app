@@ -35,11 +35,17 @@ StreamProvider.family<Map<String, PawnPositions>, String>(
   },
 );
 
+final connectionStateStreamProvider = StreamProvider<bool>((ref) {
+  final repo = ref.watch(gameRepositoryProvider);
+  return repo.watchConnectionState();
+});
+
 class GameActionState {
   final bool isStarting;
   final bool isRolling;
   final bool isMoving;
   final bool isSkipping;
+  final bool isOffline;
   final int? lastRoll;
   final List<int> rollHistory;
   final String? error;
@@ -49,6 +55,7 @@ class GameActionState {
     this.isRolling = false,
     this.isMoving = false,
     this.isSkipping = false,
+    this.isOffline = false,
     this.lastRoll,
     this.rollHistory = const [],
     this.error,
@@ -59,6 +66,7 @@ class GameActionState {
     bool? isRolling,
     bool? isMoving,
     bool? isSkipping,
+    bool? isOffline,
     int? lastRoll,
     List<int>? rollHistory,
     String? error,
@@ -69,6 +77,7 @@ class GameActionState {
       isRolling: isRolling ?? this.isRolling,
       isMoving: isMoving ?? this.isMoving,
       isSkipping: isSkipping ?? this.isSkipping,
+      isOffline: isOffline ?? this.isOffline,
       lastRoll: lastRoll ?? this.lastRoll,
       rollHistory: rollHistory ?? this.rollHistory,
       error: clearError ? null : (error ?? this.error),
@@ -84,6 +93,8 @@ class GameNotifier extends StateNotifier<GameActionState> {
 
   Future<void>? _activeRollFuture;
   String? _lastSkippedTurnKey;
+  String? _lastSkipFailedKey;
+  DateTime? _skipRetryAfter;
   String? _lastAutoMovedTurnKey;
 
   GameNotifier(this._repository, this._userId, this._roomId, this._ref)
@@ -125,12 +136,13 @@ class GameNotifier extends StateNotifier<GameActionState> {
 
       await _repository.startGame(gameId);
       if (mounted) {
-        state = state.copyWith(isStarting: false);
+        state = state.copyWith(isStarting: false, isOffline: false);
       }
     } catch (e) {
       if (mounted) {
         state = state.copyWith(
           isStarting: false,
+          isOffline: e is NetworkException ? true : state.isOffline,
           error: _messageFromError(e),
         );
       }
@@ -168,6 +180,7 @@ class GameNotifier extends StateNotifier<GameActionState> {
       if (mounted) {
         state = state.copyWith(
           isRolling: false,
+          isOffline: false,
           lastRoll: roll,
         );
       }
@@ -175,6 +188,7 @@ class GameNotifier extends StateNotifier<GameActionState> {
       if (mounted) {
         state = state.copyWith(
           isRolling: false,
+          isOffline: e is NetworkException ? true : state.isOffline,
           error: _messageFromError(e),
         );
       }
@@ -189,6 +203,12 @@ class GameNotifier extends StateNotifier<GameActionState> {
   }) async {
     final turnKey = '$turnNumber:$diceRoll:$forceTimeout';
     if (_lastSkippedTurnKey == turnKey || state.isSkipping || state.isMoving) {
+      return;
+    }
+
+    if (_lastSkipFailedKey == turnKey &&
+        _skipRetryAfter != null &&
+        DateTime.now().isBefore(_skipRetryAfter!)) {
       return;
     }
 
@@ -210,11 +230,41 @@ class GameNotifier extends StateNotifier<GameActionState> {
         throw StateError('Game ID is unavailable.');
       }
 
-      await _repository.skipTurn(gameId, forceTimeout: forceTimeout);
-    } catch (e) {
-      _lastSkippedTurnKey = null;
+      await _repository.skipTurn(
+        gameId,
+        forceTimeout: forceTimeout,
+        turnNumber: turnNumber,
+      );
+      _lastSkipFailedKey = null;
+      _skipRetryAfter = null;
       if (mounted) {
-        state = state.copyWith(error: _messageFromError(e));
+        state = state.copyWith(isOffline: false);
+      }
+    } catch (e) {
+      if (e is ServerException && e.statusCode == 409) {
+        // Turn already ended or timer hasn't expired on the server yet; never flash an error.
+        if (e.message.toLowerCase().contains('already ended')) {
+          _lastSkipFailedKey = null;
+          _skipRetryAfter = null;
+        } else {
+          _lastSkippedTurnKey = null;
+          _lastSkipFailedKey = turnKey;
+          _skipRetryAfter = DateTime.now().add(const Duration(seconds: 2));
+        }
+      } else if (e is NetworkException) {
+        _lastSkippedTurnKey = null;
+        _lastSkipFailedKey = turnKey;
+        _skipRetryAfter = DateTime.now().add(const Duration(seconds: 4));
+        if (mounted) {
+          state = state.copyWith(isOffline: true);
+        }
+      } else {
+        _lastSkippedTurnKey = null;
+        _lastSkipFailedKey = turnKey;
+        _skipRetryAfter = DateTime.now().add(const Duration(seconds: 3));
+        if (mounted) {
+          state = state.copyWith(error: _messageFromError(e));
+        }
       }
     } finally {
       if (mounted) {
@@ -269,9 +319,15 @@ class GameNotifier extends StateNotifier<GameActionState> {
 
       final pawnIndex = int.parse(pawn.id.replaceFirst('p', '')) - 1;
       await _repository.movePawn(gameId, pawnIndex);
+      if (mounted) {
+        state = state.copyWith(isOffline: false);
+      }
     } catch (e) {
       if (mounted) {
-        state = state.copyWith(error: _messageFromError(e));
+        state = state.copyWith(
+          isOffline: e is NetworkException ? true : state.isOffline,
+          error: _messageFromError(e),
+        );
       }
     } finally {
       if (mounted) {
@@ -294,6 +350,48 @@ class GameNotifier extends StateNotifier<GameActionState> {
     } catch (e) {
       // Silently fail — disconnect handling is best-effort
       debugPrint('Failed to setup disconnect handler: $e');
+    }
+  }
+
+  /// Called when Firebase RTDB reports `.info/connected == true` again.
+  Future<void> handleReconnected() async {
+    _lastSkipFailedKey = null;
+    _skipRetryAfter = null;
+    if (mounted) {
+      state = state.copyWith(
+        isOffline: false,
+        clearError: state.error == 'No internet connection.',
+      );
+    }
+    await setupDisconnectHandler();
+    await setConnected(true);
+  }
+
+  /// Manual reconnect triggered by the user from the offline banner.
+  Future<void> reconnect() async {
+    _lastSkipFailedKey = null;
+    _skipRetryAfter = null;
+    _lastSkippedTurnKey = null;
+    if (mounted) {
+      state = state.copyWith(
+        clearError: state.error == 'No internet connection.',
+      );
+    }
+    try {
+      await _repository.goOnline();
+      await setupDisconnectHandler();
+      await setConnected(true);
+      if (mounted) {
+        state = state.copyWith(isOffline: false);
+      }
+    } catch (e) {
+      debugPrint('Reconnect failed: $e');
+    }
+  }
+
+  void clearError() {
+    if (mounted && state.error != null) {
+      state = state.copyWith(clearError: true);
     }
   }
 
